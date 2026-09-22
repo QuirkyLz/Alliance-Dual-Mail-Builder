@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Alliance Duel HQ — Mail Command Centre</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚔️</text></svg>" />
+
+<!-- Tailwind (JIT, compiles arbitrary classes like bg-[#e3b923] on the fly) -->
+<script src="https://cdn.tailwindcss.com"></script>
+
+<!-- Resolve bare "react" / "react-dom" / "lucide-react" specifiers to CDN ES modules -->
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+    "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react"
+  }
+}
+</script>
+
+<!-- In-browser JSX/ES-module transpiler: no build step needed -->
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<style>
+  html, body { margin: 0; background: #060605; }
+  :root { color-scheme: dark; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-type="module" data-presets="react">
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import * as ReactDOM from "react-dom/client";
+import {
+  Swords, Clock, Trophy, Copy, Plus, Trash2, Settings, Check,
+  Wrench, Home, FlaskConical, Award, HandHeart, Loader2, ChevronDown,
+  ChevronUp, Pin, Sparkles, Save, AlertCircle
+} from "lucide-react";
+
+/* localStorage-backed shim with the same shape as the Claude artifact
+   storage API (window.storage), so the rest of the app needs no changes. */
+const storage = {
+  async get(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw !== null ? { value: raw } : null;
+    } catch (e) {
+      return null;
+    }
+  },
+  async set(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      return { value };
+    } catch (e) {
+      return null;
+    }
+  },
+};
+
+
+/* ---------------------------------------------------------------------- */
+/* Reference data                                                         */
+/* ---------------------------------------------------------------------- */
+
+const DAY_META = [
+  { id: 1, theme: "Vehicle Modification", emoji: "🚗", icon: Wrench },
+  { id: 2, theme: "Shelter Upgrade",       emoji: "🏢", icon: Home },
+  { id: 3, theme: "Science Upgrade",       emoji: "🔬", icon: FlaskConical },
+  { id: 4, theme: "Hero Initiative",       emoji: "🎖️", icon: Award },
+  { id: 5, theme: "Holistic Growth",       emoji: "🏆", icon: Trophy },
+  { id: 6, theme: "Enemy Buster",          emoji: "🥊", icon: Swords },
+  { id: 7, theme: "Peace Day",             emoji: "🕊️", icon: HandHeart },
+];
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const T = (name, points = "") => ({ id: uid(), name, points });
+const S = (text) => ({ id: uid(), text });
+
+const DEFAULT_TASKS = {
+  1: [
+    T("Consume Modification Blueprints", "103"),
+    T("Consume Golden Wrenches", "25.8K"),
+    T("Complete and Claim Radar Events", "20.8K"),
+    T("Kill Snow Leopard (Lv.51-60)", "6.2K"),
+    T("Team up and Kill Frostbane", "12.4K"),
+    T("Open Mod Vehicle Exterior Module & Tactical Plugin Chests", "1.0M–1.5M"),
+    T("Upgrade Vehicle Components"),
+    T("Send Troops to Gather Zents on the map", "15"),
+    T("Gather Resources (Wood, Food, Electricity)"),
+    T("Buy packs containing Diamonds (x1)", "30"),
+  ],
+  2: [
+    T("Use 1-min Building Speedup", "167"),
+    T("Increase Structure Power by 10 points", "5"),
+    T("Perform 1 Orange Bounty Mission", "250.6K"),
+    T("Consume 1 Forging Stone", "16.7K"),
+    T("Consume 1 Pulse Module", "417.7K"),
+    T("Recruit 1 Orange Refugee", "167.1K"),
+    T("Recruit 1 Purple Refugee", "41.7K"),
+    T("Recruit 1 Blue Refugee", "8.3K"),
+    T("Buy packs containing Diamonds (x1)", "30"),
+  ],
+  3: [
+    T("Use 1-min Research Speedup", "125"),
+    T("Increase Tech Power by 10 points", "5"),
+    T("Consume 1 Badge", "167"),
+    T("Do 1 Orange Intercity Trade", "313.3K"),
+    T("Buy packs containing Diamonds (x1)", "30"),
+  ],
+  4: [
+    T("Consume 1 Orange Hero Fragments", "20.8K"),
+    T("Consume 1 Purple Hero Fragments", "7.3K"),
+    T("Consume 1 Blue Hero Fragments", "2.0K"),
+    T("Spend 1 Exclusive Equipment Fragments", "20.8K"),
+    T("Perform 1 Prime Recruit", "2.5K"),
+    T("Consume 1 Power Core", "2.0K"),
+    T("Consume 1 Orange Hero Equipment to promote", "1.2M"),
+    T("Consume 10 Enhancement Alloys", "12"),
+    T("Consume 1 Orange Skill Book", "41"),
+    T("Buy packs containing Diamonds (x1)", "30"),
+  ],
+  5: [
+    T("Use a total of 1 min of Speedups", "167"),
+    T("Increase Structure Power by 10 points", "5"),
+    T("Increase Tech Power by 10 points", "5"),
+    T("Complete and Claim all saved Radar Events", "20.8K+"),
+    T("Train & assemble 1 Lv.1-4 Unit", "238–600"),
+    T("Train & assemble 1 Lv.5-7 Unit", "724–952"),
+    T("Train & assemble 1 Lv.8-10 Unit", "1.0K–1.3K"),
+    T("Promote Units", "+points"),
+    T("Buy packs containing Diamonds (x1)", "30"),
+  ],
+  6: [
+    T("Use a total of 1 min of Speedups", "41"),
+    T("Perform 1 Orange Bounty Mission", "50.1K"),
+    T("Do 1 Orange Intercity Trade", "62.6K"),
+    T("Defeat 1 Lv.1-5 Unit", "62–186"),
+    T("Defeat 1 Lv.6-10 Unit", "222–352"),
+    T("Defeat 1 Lv.1-5 Unit of the Duel Alliance (extra pts)", "124–372"),
+    T("Defeat 1 Lv.6-10 Unit of the Duel Alliance (extra pts)", "445–704"),
+    T("Have 1 of your Lv.1-8 Units killed", "25–116"),
+  ],
+};
+
+const DEFAULT_STRATEGY = {
+  1: [
+    S("🚙 Use all your Golden Wrenches, Blueprints, and modified vehicle components — don't hold back!"),
+    S("🎯 Complete and claim ALL your Radar Events — each one is worth quite a few points."),
+    S("🧟🐆 Rally higher-level Frostbane as an alliance — rewards are slightly better than Snow Leopard rewards."),
+  ],
+  2: [
+    S("🏢 Upgrade your shelter buildings and use speedups. Save construction speedups collected through the week for this day."),
+    S("📋 Only do orange [Bounty Missions]. Refresh Dispatch Orders until you get orange ones — all 4 orange bounties should unlock the first 4 chests."),
+    S("⛺ Use Refugee Tickets and try to recruit orange Refugees. Good ones don't come by often — worth buying even with diamonds!"),
+    S("🔩 Use your Forging Stones and Pulse Modules today."),
+  ],
+  3: [
+    S("🔬 Do Research that uses Badges — biggest priority is the Alliance Recognition Tree!!!"),
+    S("🚚 Send out orange [Intercity Trades] Trucks. Refresh Trade Contracts to get orange trucks — all 4 should unlock the first 4 chests."),
+  ],
+  4: [
+    S("🎖️ Save all your Hero Fragments, Orange Equipment Fragments, Prime Recruit Tickets, Power Cores and Alloys to use THIS DAY."),
+    S("💪 Note: increasing Hero Power with EXP will NOT earn any points!"),
+  ],
+  5: [
+    S("🏆 Save all your speedups to be used on this day to get points."),
+    S("🪖 Train or promote Troops."),
+    S("🎯 Make sure to do and claim all your Radar Events — each is worth quite a bit of points."),
+  ],
+  6: [
+    S("⚔️ Option 1: TvT against your AD/VS opponent for double points! TvT'ing another alliance not your opponent also earns points."),
+    S("🏠 Option 2: Farm weaker HQs — you may lose some troops, but it's a good way to gather resources and points."),
+    S("🏥 Use Healing Speedups in the Hospital, or microheal (max 100 troops at a time)."),
+    S("🎯 Focus on Enemy AD Troops for double points!"),
+    S("📋 Refresh Dispatch Orders to get orange [Bounty Missions]."),
+    S("🚛 Refresh [Intercity Trades] contracts for orange trucks — all 4 should unlock the first 4 chests."),
+  ],
+};
+
+const DEFAULT_BANNER = "Wait for the Alliance Duel activity to align with Full Preparedness to maximise the points you will get!!!";
+const DEFAULT_TAGLINE = {
+  1: "🔧 Let's mod and boost our vehicles!",
+  2: "🏠 Let's fortify our shelters!",
+  3: "🔬 Let's advance our science!",
+  4: "🦸 Let's power up our heroes!",
+  5: "🌱 Let's grow stronger together!",
+  6: "🥊 Let's crush the competition!",
+};
+
+const DEFAULT_TIPS = [
+  S("⏱️ Time your HQ/Lab upgrades to finish on Day 2."),
+  S("🎯 Save Radar Events — complete them but don't claim. Stockpile for big point hits on Day 1 and Day 5."),
+  S("📋 Save Dispatch Orders for orange [Bounty Missions] on Day 2 and Day 6."),
+  S("⛺ Save Refugee Tickets — try to recruit orange Refugees on Day 2."),
+  S("🔩 Save Forging Stones and Pulse Modules to use on Day 2."),
+  S("🔬 Save Badges for Alliance Recognition Research on Day 3."),
+  S("🎖️ Save Prime Recruitment Tickets, Alloys, Power Cores, orange Skill Books and Hero Star Up Fragments for Day 4."),
+  S("🚙 Save Modification Blueprints and Golden Wrenches to use on Day 1 (next cycle)."),
+];
+
+const DEFAULT_INTRO = "You're a valued part of our alliance and we count on each of you! Complete your daily tasks for personal rewards — and if we win the Alliance Duel, you get rewarded a second time. It's a win-win!!!";
+const DEFAULT_PINNED = "📌 Please note there may be additional specific requests from leadership for this day or week. Keep an eye on Alliance chat!";
+const DEFAULT_CLOSING = "Play respectfully and have fun! 🙌";
+const DEFAULT_PEACE = "Today is Peace Day. No attacks on other Head Quarters — the only targets allowed are your own farms. Stand down, reinforce, heal up, and get ready for tomorrow's Vehicle Modification push.";
+
+// Apocalypse-time base schedule, 6 slots / 4 hrs apart, per day
+const PREP_BASE = {
+  1: [["00:00","Shelter Upgrade"],["04:00","Age of Science"],["08:00","Mod Vehicle Boost"],["12:00","Hero Progression"],["16:00","Army Expansion"],["20:00","Mod Vehicle Boost"]],
+  2: [["00:00","Age of Science"],["04:00","Hero Progression"],["08:00","Shelter Upgrade"],["12:00","Army Expansion"],["16:00","Mod Vehicle Boost"],["20:00","Shelter Upgrade"]],
+  3: [["00:00","Hero Progression"],["04:00","Army Expansion"],["08:00","Age of Science"],["12:00","Mod Vehicle Boost"],["16:00","Shelter Upgrade"],["20:00","Age of Science"]],
+  4: [["00:00","Army Expansion"],["04:00","Mod Vehicle Boost"],["08:00","Hero Progression"],["12:00","Shelter Upgrade"],["16:00","Age of Science"],["20:00","Hero Progression"]],
+  5: [["00:00","Mod Vehicle Boost"],["04:00","Shelter Upgrade"],["08:00","Army Expansion"],["12:00","Age of Science"],["16:00","Hero Progression"],["20:00","Army Expansion"]],
+  6: [["00:00","Age of Science"],["04:00","Mod Vehicle Boost"],["08:00","Hero Progression"],["12:00","Shelter Upgrade"],["16:00","Army Expansion"],["20:00","Hero Progression"]],
+  7: [["00:00","Mod Vehicle Boost"],["04:00","Shelter Upgrade"],["08:00","Army Expansion"],["12:00","Age of Science"],["16:00","Hero Progression"],["20:00","Army Expansion"]],
+};
+
+function shiftTime(hhmm, offsetHours) {
+  const [h, m] = hhmm.split(":").map(Number);
+  let nh = (h + offsetHours) % 24;
+  if (nh < 0) nh += 24;
+  return `${String(nh).padStart(2,"0")}:${String(m).padStart(2,"0")}`;
+}
+function prepScheduleFor(dayId, offsetHours) {
+  return PREP_BASE[dayId].map(([t, theme]) => ({ time: shiftTime(t, offsetHours), theme }))
+    .sort((a,b) => a.time.localeCompare(b.time));
+}
+
+function defaultState() {
+  const days = {};
+  for (const d of [1,2,3,4,5,6]) {
+    days[d] = {
+      tagline: DEFAULT_TAGLINE[d],
+      banner: DEFAULT_BANNER,
+      tasks: DEFAULT_TASKS[d].map(t => ({ ...t })),
+      strategy: DEFAULT_STRATEGY[d].map(s => ({ ...s })),
+    };
+  }
+  return {
+    settings: { allianceName: "", offsetHours: 12 },
+    global: {
+      intro: DEFAULT_INTRO,
+      tips: DEFAULT_TIPS.map(t => ({ ...t })),
+      pinnedNote: DEFAULT_PINNED,
+      closing: DEFAULT_CLOSING,
+    },
+    days,
+    peace: { rules: DEFAULT_PEACE },
+    champions: { weekLabel: "", duelTop: "", duelScore: "", contribTop: "", contribScore: "" },
+  };
+}
+
+function buildMail(dayId, state) {
+  const meta = DAY_META.find(d => d.id === dayId);
+  const allianceName = state.settings.allianceName || "Our Alliance";
+  const lines = [];
+
+  lines.push(`⚔ ALLIANCE DUEL / VS — DAY ${dayId}: ${meta.theme.toUpperCase()} ${meta.emoji} ⚔`);
+  lines.push("");
+
+  if (dayId === 7) {
+    lines.push("🕊 PEACE DAY — STAND DOWN 🕊");
+    lines.push(state.peace.rules.trim());
+    lines.push("");
+    lines.push("🔧 GET READY FOR MONDAY — DAY 1: VEHICLE MODIFICATION");
+    lines.push("Stockpile these now so you're ready the second Day 1 starts:");
+    state.days[1].tasks.forEach(t => lines.push(`  • ${t.name}${t.points ? ` (${t.points} pts)` : ""}`));
+    lines.push("");
+  } else {
+    const d = state.days[dayId];
+
+    if (dayId === 1) {
+      lines.push(`🏆 LAST WEEK'S TOP PERFORMERS${state.champions.weekLabel ? ` — ${state.champions.weekLabel}` : ""}`);
+      lines.push(`Alliance Duel MVP: ${state.champions.duelTop || "—"}${state.champions.duelScore ? ` (${state.champions.duelScore} pts)` : ""}`);
+      lines.push(`Weekly Contribution Leader: ${state.champions.contribTop || "—"}${state.champions.contribScore ? ` (${state.champions.contribScore})` : ""}`);
+      lines.push("Amazing work — let's beat it this week!");
+      lines.push("");
+    }
+
+    lines.push(state.global.intro.trim());
+    lines.push("");
+    lines.push(d.tagline.trim());
+    lines.push("");
+    lines.push("📋 TODAY'S TASKS:");
+    d.tasks.forEach(t => lines.push(`✅ ${t.name}${t.points ? ` — ${t.points} pts` : ""}`));
+    lines.push("");
+
+    if (d.banner.trim()) {
+      lines.push(`⏳ ${d.banner.trim()}`);
+      lines.push("");
+    }
+
+    lines.push("📌 STRATEGY FOR THE DAY:");
+    d.strategy.forEach(s => lines.push(s.text));
+    lines.push("");
+
+    lines.push("⏰ FULL PREPAREDNESS TIMELINE — TODAY:");
+    prepScheduleFor(dayId, state.settings.offsetHours).forEach(r => lines.push(`${r.time} — ${r.theme}`));
+    lines.push("");
+  }
+
+  lines.push("💡 TIPS FOR THE ALLIANCE DUEL:");
+  state.global.tips.forEach(t => lines.push(t.text));
+  lines.push("");
+  lines.push(state.global.pinnedNote.trim());
+  lines.push("");
+  lines.push(state.global.closing.trim());
+  lines.push("");
+  lines.push(`[${allianceName}] — Leadership Team`);
+
+  return lines.join("\n");
+}
+
+/* ---------------------------------------------------------------------- */
+
+const STORAGE_KEY = "alliance-duel-hq-state-v2";
+
+function PointsBadge({ points }) {
+  if (!points) return null;
+  return (
+    <span className="shrink-0 inline-flex items-center gap-1 bg-black/30 border border-[#e3b923]/40 rounded-full pl-1 pr-2 py-0.5">
+      <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-b from-[#f2c94a] to-[#c9821a] border border-[#7a5a10] shrink-0" />
+      <span className="font-mono text-[11px] font-bold text-[#f2c94a]">{points}</span>
+    </span>
+  );
+}
+
+function EditableList({ items, onChange, placeholder = "New item", textKey = "text", extraKey = null, onBlurSave }) {
+  const update = (id, key, val) => onChange(items.map(i => i.id === id ? { ...i, [key]: val } : i));
+  const remove = (id) => { onChange(items.filter(i => i.id !== id)); if (onBlurSave) onBlurSave(); };
+  const add = () => onChange([...items, extraKey ? { id: uid(), [textKey]: "", [extraKey]: "" } : { id: uid(), [textKey]: "" }]);
+  return (
+    <div className="space-y-2">
+      {items.map(i => (
+        <div key={i.id} className="flex gap-2 items-start">
+          <textarea
+            value={i[textKey]}
+            onChange={e => update(i.id, textKey, e.target.value)}
+            onBlur={onBlurSave}
+            placeholder={placeholder}
+            rows={1}
+            className="flex-1 bg-white/6 border border-[#4a4438] rounded px-2.5 py-1.5 text-[13px] text-[#d8d0bc] focus:outline-none focus:border-[#8a7a4a] resize-y"
+          />
+          <button onClick={() => remove(i.id)} className="mt-0.5 w-7 h-7 shrink-0 flex items-center justify-center rounded border border-[#4a4438] text-[#8a7a4a] hover:border-[#c0392b] hover:text-[#c0392b]">
+            <Trash2 size={12} />
+          </button>
+        </div>
+      ))}
+      <button onClick={add} className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-[#8a7a4a] hover:text-[#c9a227]">
+        <Plus size={12} /> Add
+      </button>
+    </div>
+  );
+}
+
+export default function App() {
+  const [state, setState] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [activeDay, setActiveDay] = useState(1);
+  const [editMode, setEditMode] = useState(false);
+  const [showGlobal, setShowGlobal] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [saveState, setSaveState] = useState("idle");
+  const saveTimer = useRef(null);
+  const firstLoad = useRef(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await storage.get(STORAGE_KEY);
+        setState(res && res.value ? JSON.parse(res.value) : defaultState());
+      } catch (e) {
+        setState(defaultState());
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  const stateRef = useRef(state);
+  useEffect(() => { stateRef.current = state; }, [state]);
+
+  const saveNow = useCallback(async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    setSaveState("saving");
+    try {
+      await storage.set(STORAGE_KEY, JSON.stringify(stateRef.current));
+      setSaveState("saved");
+      setTimeout(() => setSaveState("idle"), 1200);
+    } catch (e) {
+      setSaveState("error");
+      setTimeout(() => setSaveState("idle"), 2000);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (loading || !state) return;
+    if (firstLoad.current) { firstLoad.current = false; return; }
+    setSaveState("saving");
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(saveNow, 250);
+    return () => clearTimeout(saveTimer.current);
+  }, [state, loading, saveNow]);
+
+  const setDay = useCallback((dayId, patch) => {
+    setState(s => ({ ...s, days: { ...s.days, [dayId]: { ...s.days[dayId], ...patch } } }));
+  }, []);
+  const setGlobal = useCallback((patch) => {
+    setState(s => ({ ...s, global: { ...s.global, ...patch } }));
+  }, []);
+
+  const mailText = useMemo(() => state ? buildMail(activeDay, state) : "", [state, activeDay]);
+  const mailRef = useRef(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  const handleCopy = async () => {
+    // Try the modern clipboard API first.
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(mailText);
+        setCopied(true);
+        setCopyFailed(false);
+        setTimeout(() => setCopied(false), 1500);
+        return;
+      }
+    } catch (e) { /* fall through to fallback */ }
+
+    // Fallback: select the hidden textarea and use the older copy command.
+    try {
+      const el = mailRef.current;
+      if (el) {
+        el.style.position = "static";
+        el.focus();
+        el.select();
+        el.setSelectionRange(0, el.value.length);
+        const ok = document.execCommand("copy");
+        el.style.position = "";
+        if (ok) {
+          setCopied(true);
+          setCopyFailed(false);
+          setTimeout(() => setCopied(false), 1500);
+          return;
+        }
+      }
+    } catch (e) { /* fall through */ }
+
+    // Last resort: select the text so the user can copy manually.
+    if (mailRef.current) {
+      mailRef.current.focus();
+      mailRef.current.select();
+    }
+    setCopyFailed(true);
+    setTimeout(() => setCopyFailed(false), 4000);
+  };
+
+  if (loading || !state) {
+    return (
+      <div className="min-h-screen bg-[#0b0c09] flex items-center justify-center text-[#d4a017] font-sans">
+        <Loader2 className="animate-spin mr-3" size={20} />
+        Loading Mail Command Centre…
+      </div>
+    );
+  }
+
+  const meta = DAY_META.find(d => d.id === activeDay);
+  const isPeace = activeDay === 7;
+
+  return (
+    <div
+      className="min-h-screen font-sans"
+      style={{ background: "radial-gradient(ellipse 120% 60% at 50% 0%, #211a10 0%, #0b0c09 55%, #060605 100%)" }}
+    >
+      {/* Header */}
+      <div className="bg-gradient-to-b from-[#17140f] to-[#0a0906] border-b-2 border-[#8a7a4a]/60 px-4 py-6 text-center relative">
+        <h1 className="text-2xl sm:text-3xl font-black tracking-[0.06em] uppercase text-[#e3b923] flex items-center justify-center gap-3">
+          <span className="text-[#c0392b]">⚔</span> Alliance Duel HQ <span className="text-[#c0392b]">⚔</span>
+        </h1>
+        <p className="text-[11px] sm:text-xs tracking-[0.3em] uppercase text-[#7a7568] mt-1.5">Mail Command Centre</p>
+        <button
+          onClick={() => setShowSettings(v => !v)}
+          className="absolute right-4 top-6 w-8 h-8 rounded-full flex items-center justify-center border border-[#8a7a4a]/60 text-[#8a4a1e] hover:border-[#e3b923]"
+          aria-label="Settings"
+        >
+          <Settings size={14} />
+        </button>
+        <div className="absolute left-4 top-7 text-[9px] text-[#746d5c] w-14 text-left">
+          {saveState === "saving" && <span className="flex items-center gap-1"><Loader2 size={10} className="animate-spin"/>saving</span>}
+          {saveState === "saved" && <span className="flex items-center gap-1 text-[#7ac47a]"><Check size={10}/>saved</span>}
+          {saveState === "error" && <span className="flex items-center gap-1 text-[#c0392b]"><AlertCircle size={10}/>retry</span>}
+        </div>
+      </div>
+      <div
+        className="h-1.5"
+        style={{ backgroundImage: "repeating-linear-gradient(135deg, #e3b923 0, #e3b923 10px, #17140f 10px, #17140f 20px)" }}
+      />
+      {/* Alliance battle bar — VS motif */}
+      <div className="relative h-7 bg-[#0a0906] flex overflow-hidden border-b border-black/60">
+        <div className="flex-1" style={{ background: "linear-gradient(90deg, #b5451f 0%, transparent 85%)" }} />
+        <div className="flex-1" style={{ background: "linear-gradient(270deg, #2a5f8a 0%, transparent 85%)" }} />
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span className="w-7 h-7 rounded-full bg-[#0a0906] border-2 border-[#e3b923] flex items-center justify-center text-[9px] font-black text-[#e3b923] tracking-tight">
+            VS
+          </span>
+        </div>
+      </div>
+
+
+      {showSettings && (
+        <div className="bg-[#17140f] border-b border-[#8a7a4a]/40 px-4 py-4 space-y-3">
+          <div>
+            <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Alliance Name / Tag</label>
+            <input
+              value={state.settings.allianceName || ""}
+              onChange={e => setState(s => ({ ...s, settings: { ...s.settings, allianceName: e.target.value } }))}
+              onBlur={saveNow}
+              placeholder="e.g. SupZ"
+              className="w-full bg-[#0a0906] border border-[#8a7a4a]/60 rounded px-3 py-2 text-sm text-[#e3b923] focus:outline-none focus:border-[#e3b923]"
+            />
+          </div>
+          <div>
+            <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Local Time Offset from Apocalypse Time (hrs)</label>
+            <input
+              type="number"
+              value={state.settings.offsetHours}
+              onChange={e => setState(s => ({ ...s, settings: { ...s.settings, offsetHours: Number(e.target.value) } }))}
+              onBlur={saveNow}
+              className="w-full bg-[#0a0906] border border-[#8a7a4a]/60 rounded px-3 py-2 text-sm text-[#e3b923] focus:outline-none focus:border-[#e3b923]"
+            />
+          </div>
+          <button
+            onClick={saveNow}
+            className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide px-3 py-1.5 rounded bg-[#e3b923] text-[#171510]"
+          >
+            {saveState === "saving" ? <Loader2 size={12} className="animate-spin"/> : <Save size={12}/>} Save Settings
+          </button>
+          <button
+            onClick={() => setShowGlobal(v => !v)}
+            className="text-xs font-semibold uppercase tracking-wide text-[#8a4a1e] flex items-center gap-1"
+          >
+            {showGlobal ? <ChevronUp size={13}/> : <ChevronDown size={13}/>}
+            Edit alliance-wide content (intro, tips, pinned note, sign-off)
+          </button>
+          {showGlobal && (
+            <div className="bg-[#0a0906] border border-[#8a7a4a]/40 rounded p-3 space-y-4 mt-2">
+              <div>
+                <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Welcome Intro (shown every day, except Peace Day)</label>
+                <textarea
+                  value={state.global.intro}
+                  onChange={e => setGlobal({ intro: e.target.value })} onBlur={saveNow}
+                  rows={3}
+                  className="w-full bg-[#17140f] border border-[#8a7a4a]/60 rounded px-3 py-2 text-[13px] text-[#e3b923] focus:outline-none focus:border-[#e3b923]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Tips for the Alliance Duel (master list — shown every day)</label>
+                <div className="bg-[#17140f] border border-[#8a7a4a]/40 rounded p-2">
+                  <EditableList items={state.global.tips} onChange={(tips) => setGlobal({ tips })} placeholder="Save X for Day Y..." onBlurSave={saveNow} />
+                </div>
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Pinned Note</label>
+                <textarea
+                  value={state.global.pinnedNote}
+                  onChange={e => setGlobal({ pinnedNote: e.target.value })} onBlur={saveNow}
+                  rows={2}
+                  className="w-full bg-[#17140f] border border-[#8a7a4a]/60 rounded px-3 py-2 text-[13px] text-[#e3b923] focus:outline-none focus:border-[#e3b923]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Sign-off Line</label>
+                <input
+                  value={state.global.closing}
+                  onChange={e => setGlobal({ closing: e.target.value })} onBlur={saveNow}
+                  className="w-full bg-[#17140f] border border-[#8a7a4a]/60 rounded px-3 py-2 text-[13px] text-[#e3b923] focus:outline-none focus:border-[#e3b923]"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Day tabs */}
+      <div className="bg-[#17140f] px-2 py-2 flex gap-1.5 overflow-x-auto border-b border-[#8a7a4a]/40">
+        {DAY_META.map(d => (
+          <button
+            key={d.id}
+            onClick={() => setActiveDay(d.id)}
+            className={`shrink-0 px-3.5 py-2 rounded text-[11px] font-bold tracking-widest uppercase border transition-colors ${
+              activeDay === d.id
+                ? "bg-[#2b2820] border-[#e3b923] text-[#f2c94a]"
+                : "border-[#8a7a4a]/40 text-[#7a7568] hover:text-[#d4a017] hover:border-[#8a7a4a]"
+            }`}
+          >
+            Day {d.id}
+          </button>
+        ))}
+      </div>
+
+      {/* Main card */}
+      <div className="max-w-2xl mx-auto p-3 sm:p-5">
+        <div className="rounded-lg overflow-hidden shadow-xl border border-[#8a7a4a]/50">
+          {/* Card header */}
+          <div className="bg-gradient-to-b from-[#2b2820] to-[#171510] px-5 py-4 flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg sm:text-xl font-bold text-[#f2c94a]">
+                Day {meta.id} — {meta.theme} <span>{meta.emoji}</span>
+              </h2>
+              <p className="text-[10px] uppercase tracking-[0.2em] text-[#7a7568] mt-0.5">Alliance Duel / VS</p>
+            </div>
+            <div className="flex gap-2 shrink-0 flex-wrap justify-end">
+              <button
+                onClick={() => {
+                  if (editMode) saveNow();
+                  setEditMode(v => !v);
+                }}
+                className={`flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1.5 rounded border ${
+                  editMode ? "bg-[#e3b923] text-[#171510] border-[#e3b923]" : "border-[#8a7a4a] text-[#d4a017]"
+                }`}
+              >
+                {editMode ? "Done" : "Edit"}
+              </button>
+              <button
+                onClick={saveNow}
+                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1.5 rounded border border-[#8a7a4a] text-[#d4a017]"
+              >
+                {saveState === "saving" ? <Loader2 size={12} className="animate-spin"/> : <Save size={12}/>}
+                Save
+              </button>
+              <button
+                onClick={handleCopy}
+                className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1.5 rounded border border-[#8a7a4a] text-[#d4a017]"
+              >
+                {copied ? <Check size={12}/> : <Copy size={12}/>}
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </div>
+
+          {copyFailed && (
+            <div className="bg-[#2a1210] border-b border-[#c0392b]/40 px-5 py-2 text-[11px] text-[#e8a89a] flex items-center gap-1.5">
+              <AlertCircle size={12} className="shrink-0"/>
+              Couldn't auto-copy — I've selected the mail text below. Tap it, then use your keyboard's Copy option.
+            </div>
+          )}
+
+          {/* Parchment body */}
+          <div className="bg-gradient-to-b from-[#232019] to-[#14120d] px-5 py-5 text-[#d8d0bc]">
+
+            {isPeace ? (
+              <>
+                <section className="mb-5 bg-white/5 border-l-4 border-[#5c6b3a] rounded p-3.5">
+                  <div className="flex items-center gap-2 mb-1.5 text-[#a8b98a] font-bold text-xs uppercase tracking-widest">
+                    <HandHeart size={14}/> Peace Day — Stand Down
+                  </div>
+                  {editMode ? (
+                    <textarea
+                      value={state.peace.rules}
+                      onChange={e => setState(s => ({ ...s, peace: { rules: e.target.value } }))} onBlur={saveNow}
+                      rows={4}
+                      className="w-full bg-white/8 border border-[#4a4438] rounded px-2.5 py-2 text-[13px] focus:outline-none"
+                    />
+                  ) : (
+                    <p className="text-[13px] leading-relaxed">{state.peace.rules}</p>
+                  )}
+                </section>
+
+                <section className="mb-5">
+                  <div className="flex items-center gap-1.5 mb-2 text-[#c0392b] font-bold text-xs uppercase tracking-widest">
+                    <Wrench size={13}/> Prep Checklist for Monday — Day 1: Vehicle Modification
+                  </div>
+                  <ul className="space-y-1.5">
+                    {state.days[1].tasks.map(t => (
+                      <li key={t.id} className="flex justify-between text-[13px] border-b border-[#4a4438]/40 py-1.5">
+                        <span className="flex items-center gap-1.5"><Check size={12} className="text-[#5c9c3a] shrink-0"/>{t.name}</span>
+                        {t.points && <PointsBadge points={t.points} />}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-[11px] text-[#8f8975] mt-2">Edit this list from the Day 1 tab.</p>
+                </section>
+              </>
+            ) : (
+              <>
+                {/* Champions - Day 1 only, shown at the very top */}
+                {activeDay === 1 && (
+                  <section className="mb-5 bg-white/5 border border-[#8a4a1e] rounded p-3.5">
+                    <div className="flex items-center gap-1.5 mb-2 text-[#8a7a4a] font-bold text-xs uppercase tracking-widest">
+                      <Trophy size={14}/> Last Week's Top Performers
+                    </div>
+                    {editMode ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        <input placeholder="Week label" value={state.champions.weekLabel} onChange={e => setState(s => ({ ...s, champions: { ...s.champions, weekLabel: e.target.value } }))} onBlur={saveNow} className="col-span-2 bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
+                        <input placeholder="Duel MVP name" value={state.champions.duelTop} onChange={e => setState(s => ({ ...s, champions: { ...s.champions, duelTop: e.target.value } }))} onBlur={saveNow} className="bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
+                        <input placeholder="MVP score" value={state.champions.duelScore} onChange={e => setState(s => ({ ...s, champions: { ...s.champions, duelScore: e.target.value } }))} onBlur={saveNow} className="bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
+                        <input placeholder="Contribution leader" value={state.champions.contribTop} onChange={e => setState(s => ({ ...s, champions: { ...s.champions, contribTop: e.target.value } }))} onBlur={saveNow} className="bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
+                        <input placeholder="Contribution score" value={state.champions.contribScore} onChange={e => setState(s => ({ ...s, champions: { ...s.champions, contribScore: e.target.value } }))} onBlur={saveNow} className="bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
+                      </div>
+                    ) : (
+                      <div className="text-[13px] space-y-0.5">
+                        {state.champions.weekLabel && <p className="text-[11px] text-[#8f8975] mb-1">{state.champions.weekLabel}</p>}
+                        <p>Alliance Duel MVP: <b>{state.champions.duelTop || "—"}</b>{state.champions.duelScore && ` (${state.champions.duelScore} pts)`}</p>
+                        <p>Weekly Contribution Leader: <b>{state.champions.contribTop || "—"}</b>{state.champions.contribScore && ` (${state.champions.contribScore})`}</p>
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {/* Intro */}
+                <blockquote className="border-l-4 border-[#8a4a1e] pl-3.5 mb-4 text-[13px] leading-relaxed italic text-[#c7bfa8]">
+                  {state.global.intro}
+                </blockquote>
+
+                {/* Tagline */}
+                {editMode ? (
+                  <input
+                    value={state.days[activeDay].tagline}
+                    onChange={e => setDay(activeDay, { tagline: e.target.value })} onBlur={saveNow}
+                    className="w-full bg-white/6 border border-[#4a4438] rounded px-2.5 py-1.5 text-sm font-bold italic mb-4 text-[#c7bfa8] focus:outline-none"
+                  />
+                ) : (
+                  <p className="text-sm font-bold italic mb-4 text-[#c7bfa8]">{state.days[activeDay].tagline}</p>
+                )}
+
+                {/* Today's tasks */}
+                <section className="mb-5">
+                  <div className="flex items-center gap-1.5 mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
+                    📋 Today's Tasks
+                  </div>
+                  {editMode ? (
+                    <div className="space-y-2">
+                      {state.days[activeDay].tasks.map(t => (
+                        <div key={t.id} className="flex gap-2">
+                          <input value={t.name} onChange={e => setDay(activeDay, { tasks: state.days[activeDay].tasks.map(x => x.id===t.id?{...x,name:e.target.value}:x) })} onBlur={saveNow} className="flex-1 bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
+                          <input value={t.points} onChange={e => setDay(activeDay, { tasks: state.days[activeDay].tasks.map(x => x.id===t.id?{...x,points:e.target.value}:x) })} onBlur={saveNow} placeholder="pts" className="w-20 bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px] font-mono" />
+                          <button onClick={() => setDay(activeDay, { tasks: state.days[activeDay].tasks.filter(x => x.id!==t.id) })} className="w-8 h-8 shrink-0 flex items-center justify-center rounded border border-[#4a4438] text-[#c0392b]"><Trash2 size={12}/></button>
+                        </div>
+                      ))}
+                      <button onClick={() => setDay(activeDay, { tasks: [...state.days[activeDay].tasks, T("")] })} className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-[#8a7a4a]"><Plus size={12}/> Add Task</button>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {state.days[activeDay].tasks.map(t => (
+                        <div key={t.id} className="flex items-center justify-between gap-2 bg-white/5 rounded px-2.5 py-1.5">
+                          <span className="flex items-center gap-1.5 text-[13px]">
+                            <span className="w-4 h-4 rounded-sm bg-[#5c9c3a] flex items-center justify-center shrink-0"><Check size={11} className="text-white"/></span>
+                            {t.name}
+                          </span>
+                          {t.points && <PointsBadge points={t.points} />}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Banner */}
+                <section className="mb-5 bg-[#2a1210] border-l-4 border-[#c0392b] rounded p-3">
+                  {editMode ? (
+                    <textarea value={state.days[activeDay].banner} onChange={e => setDay(activeDay, { banner: e.target.value })} onBlur={saveNow} rows={2} className="w-full bg-white/6 border border-[#8a4a3a] rounded px-2 py-1.5 text-[13px] text-[#e8a89a]" />
+                  ) : (
+                    <p className="text-[13px] font-semibold text-[#e8a89a]">⏳ {state.days[activeDay].banner}</p>
+                  )}
+                </section>
+
+                {/* Strategy */}
+                <section className="mb-5">
+                  <div className="flex items-center gap-1.5 mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
+                    📌 Strategy for the Day
+                  </div>
+                  {editMode ? (
+                    <div className="bg-white/5 border border-[#8a4a1e] rounded p-2.5">
+                      <EditableList items={state.days[activeDay].strategy} onChange={(strategy) => setDay(activeDay, { strategy })} placeholder="Strategy tip..." onBlurSave={saveNow} />
+                    </div>
+                  ) : (
+                    <ul className="space-y-2 bg-white/5 border border-[#8a4a1e] rounded p-3">
+                      {state.days[activeDay].strategy.map(s => (
+                        <li key={s.id} className="text-[13px] leading-relaxed">{s.text}</li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                {/* Full Preparedness */}
+                <section className="mb-5">
+                  <div className="flex items-center gap-1.5 mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
+                    <Clock size={13}/> Full Preparedness Timeline — Today
+                  </div>
+                  <div className="border border-[#8a4a1e] rounded overflow-hidden bg-white/5">
+                    {prepScheduleFor(activeDay, state.settings.offsetHours).map((r,i) => (
+                      <div key={i} className={`flex justify-between px-3 py-1.5 text-[13px] ${i%2? "bg-white/30":""}`}>
+                        <span className="font-mono text-[#8a7a4a]">{r.time}</span>
+                        <span>{r.theme}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* Tips - global, always shown */}
+            <section className="mb-5">
+              <div className="flex items-center gap-1.5 mb-2 text-[#a8c47a] font-bold text-xs uppercase tracking-widest">
+                💡 Tips for the Alliance Duel
+              </div>
+              <ul className="space-y-1.5 bg-white/5 border-l-4 border-[#5c7a3a] rounded p-3">
+                {state.global.tips.map(t => (
+                  <li key={t.id} className="text-[13px] leading-relaxed">{t.text}</li>
+                ))}
+              </ul>
+            </section>
+
+            {/* Pinned note */}
+            <section className="mb-4 bg-white/6 border border-[#8a4a1e] rounded p-3">
+              <p className="text-[12px] leading-relaxed flex items-start gap-1.5">
+                <Pin size={12} className="mt-0.5 shrink-0"/> {state.global.pinnedNote.replace(/^📌\s*/, "")}
+              </p>
+            </section>
+
+            <p className="text-center text-[12px] italic text-[#8f8975] mb-1">{state.global.closing}</p>
+            <p className="text-center text-[11px] uppercase tracking-widest text-[#7a7568]">
+              [{state.settings.allianceName || "Your Alliance Name"}] — Leadership Team
+            </p>
+          </div>
+
+          {/* Torn-edge accent, like the in-game event cards */}
+          <div
+            className="h-4 w-full"
+            style={{
+              background: "#14120d",
+              clipPath: "polygon(0% 0%,100% 0%,100% 40%,92% 100%,84% 40%,76% 100%,68% 40%,60% 100%,52% 40%,44% 100%,36% 40%,28% 100%,20% 40%,12% 100%,4% 40%,0% 100%)",
+            }}
+          />
+        </div>
+
+        {/* Generated mail text */}
+        <div className="mt-4 bg-[#17140f] border border-[#8a7a4a]/50 rounded-lg p-4">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-[11px] font-bold uppercase tracking-widest text-[#7a7568]">Ready-to-Send Mail</h3>
+            <button onClick={handleCopy} className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1.5 rounded bg-[#e3b923] text-[#171510]">
+              {copied ? <Check size={12}/> : <Copy size={12}/>} {copied ? "Copied" : "Copy Mail"}
+            </button>
+          </div>
+          <textarea
+            ref={mailRef}
+            readOnly
+            value={mailText}
+            onClick={(e) => e.target.select()}
+            rows={14}
+            className="w-full whitespace-pre-wrap text-[12px] leading-relaxed bg-[#0a0906] border border-[#8a7a4a]/40 rounded p-3 max-h-80 overflow-y-auto font-mono text-[#e3b923] resize-none focus:outline-none focus:border-[#e3b923]"
+          />
+          <p className="text-[10px] text-[#746d5c] mt-1.5">Tip: tap the box above to select all the text if the Copy button doesn't work on your device.</p>
+        </div>
+
+        <p className="text-center text-[10px] text-[#d8d0bc] mt-4">
+          Tap Save any time you make an edit — it's stored on this device, so it'll be here next time you open the app.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+
+</script>
+</body>
+</html>
