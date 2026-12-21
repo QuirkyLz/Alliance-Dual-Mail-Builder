@@ -15,7 +15,9 @@
   "imports": {
     "react": "https://esm.sh/react@18.3.1",
     "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
-    "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react"
+    "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react",
+    "firebase/app": "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js",
+    "firebase/firestore": "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"
   }
 }
 </script>
@@ -37,30 +39,122 @@ import * as ReactDOM from "react-dom/client";
 import {
   Swords, Clock, Trophy, Copy, Plus, Trash2, Settings, Check,
   Wrench, Home, FlaskConical, Award, HandHeart, Loader2, ChevronDown,
-  ChevronUp, Pin, Sparkles, Save, AlertCircle
+  ChevronUp, Pin, Sparkles, Save, AlertCircle, LogOut, KeyRound, Link2, User
 } from "lucide-react";
+import { initializeApp } from "firebase/app";
+import {
+  getFirestore, doc, getDoc, setDoc, updateDoc, serverTimestamp,
+} from "firebase/firestore";
 
-/* localStorage-backed shim with the same shape as the Claude artifact
-   storage API (window.storage), so the rest of the app needs no changes. */
-const storage = {
-  async get(key) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw !== null ? { value: raw } : null;
-    } catch (e) {
-      return null;
-    }
-  },
-  async set(key, value) {
-    try {
-      localStorage.setItem(key, value);
-      return { value };
-    } catch (e) {
-      return null;
-    }
-  },
+/* ========================================================================
+   FIREBASE SETUP — paste your project's config here.
+   See README.md for exact step-by-step instructions to create a free
+   Firebase project and get these six values. Until this is filled in,
+   the app shows a "Setup Required" screen instead of the login page.
+   ======================================================================== */
+const FIREBASE_CONFIG = {
+  apiKey: "REPLACE_WITH_YOUR_FIREBASE_API_KEY",
+  authDomain: "REPLACE_WITH_YOUR_PROJECT.firebaseapp.com",
+  projectId: "REPLACE_WITH_YOUR_PROJECT_ID",
+  storageBucket: "REPLACE_WITH_YOUR_PROJECT.appspot.com",
+  messagingSenderId: "REPLACE_WITH_YOUR_SENDER_ID",
+  appId: "REPLACE_WITH_YOUR_APP_ID",
 };
 
+const FIREBASE_READY = !FIREBASE_CONFIG.apiKey.startsWith("REPLACE_WITH");
+let db = null;
+if (FIREBASE_READY) {
+  const firebaseApp = initializeApp(FIREBASE_CONFIG);
+  db = getFirestore(firebaseApp);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Auth / multi-user helpers                                              */
+/* ---------------------------------------------------------------------- */
+
+const USERS_COLLECTION = "allianceUsers";
+const SESSION_KEY = "adhq_session_v1";
+const DEFAULT_PIN = "0000";
+
+function normalizeUsername(name) {
+  return name.trim().toLowerCase().replace(/\s+/g, "-");
+}
+
+async function sha256Hex(message) {
+  const data = new TextEncoder().encode(message);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function pinHashFor(username, pin) {
+  return sha256Hex(`${normalizeUsername(username)}:${pin}`);
+}
+
+function loadSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+function persistSession(session) {
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch (e) {}
+}
+function clearPersistedSession() {
+  try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+}
+
+async function fetchUserDoc(docId) {
+  const snap = await getDoc(doc(db, USERS_COLLECTION, docId));
+  return snap.exists() ? snap.data() : null;
+}
+async function createUserDoc(docId, pinHash, initialState) {
+  await setDoc(doc(db, USERS_COLLECTION, docId), {
+    pinHash,
+    state: JSON.stringify(initialState),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+async function saveUserState(docId, stateObj) {
+  await updateDoc(doc(db, USERS_COLLECTION, docId), {
+    state: JSON.stringify(stateObj),
+    updatedAt: serverTimestamp(),
+  });
+}
+async function changeUserPin(docId, newHash) {
+  await updateDoc(doc(db, USERS_COLLECTION, docId), {
+    pinHash: newHash,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+async function copyTextToClipboard(text, elRefForFallback) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return "copied";
+    }
+  } catch (e) { /* fall through */ }
+  try {
+    const el = elRefForFallback && elRefForFallback.current;
+    if (el) {
+      el.style.position = "static";
+      el.focus();
+      el.select();
+      el.setSelectionRange(0, el.value.length);
+      const ok = document.execCommand("copy");
+      el.style.position = "";
+      if (ok) return "copied";
+    }
+  } catch (e) { /* fall through */ }
+  if (elRefForFallback && elRefForFallback.current) {
+    elRefForFallback.current.focus();
+    elRefForFallback.current.select();
+  }
+  return "failed";
+}
 
 /* ---------------------------------------------------------------------- */
 /* Reference data                                                         */
@@ -253,6 +347,24 @@ function defaultState() {
   };
 }
 
+// Deep-merges saved data over the defaults, so a user's saved doc never
+// breaks if we add new fields to the app later.
+function mergeWithDefaults(parsed) {
+  const base = defaultState();
+  if (!parsed || typeof parsed !== "object") return base;
+  const days = {};
+  for (const d of [1,2,3,4,5,6]) {
+    days[d] = { ...base.days[d], ...((parsed.days || {})[d] || {}) };
+  }
+  return {
+    settings: { ...base.settings, ...(parsed.settings || {}) },
+    global: { ...base.global, ...(parsed.global || {}) },
+    days,
+    peace: { ...base.peace, ...(parsed.peace || {}) },
+    champions: { ...base.champions, ...(parsed.champions || {}) },
+  };
+}
+
 function buildMail(dayId, state) {
   const meta = DAY_META.find(d => d.id === dayId);
   const allianceName = state.settings.allianceName || "Our Alliance";
@@ -316,8 +428,6 @@ function buildMail(dayId, state) {
 
 /* ---------------------------------------------------------------------- */
 
-const STORAGE_KEY = "alliance-duel-hq-state-v2";
-
 function PointsBadge({ points }) {
   if (!points) return null;
   return (
@@ -356,7 +466,197 @@ function EditableList({ items, onChange, placeholder = "New item", textKey = "te
   );
 }
 
-export default function App() {
+/* ---------------------------------------------------------------------- */
+/* Shared screens                                                         */
+/* ---------------------------------------------------------------------- */
+
+function CenteredScreen({ children }) {
+  return (
+    <div
+      className="min-h-screen font-sans flex items-center justify-center px-4"
+      style={{ background: "radial-gradient(ellipse 120% 60% at 50% 0%, #211a10 0%, #0b0c09 55%, #060605 100%)" }}
+    >
+      <div className="w-full max-w-sm">{children}</div>
+    </div>
+  );
+}
+
+function LoadingScreen({ label }) {
+  return (
+    <CenteredScreen>
+      <div className="flex items-center justify-center gap-3 text-[#d4a017] text-sm">
+        <Loader2 className="animate-spin" size={20} />
+        {label}
+      </div>
+    </CenteredScreen>
+  );
+}
+
+function SetupRequiredScreen() {
+  return (
+    <CenteredScreen>
+      <div className="rounded-lg border border-[#8a7a4a]/50 bg-[#17140f] p-5 text-[#d8d0bc]">
+        <h1 className="text-lg font-black uppercase tracking-wide text-[#e3b923] mb-2 flex items-center gap-2">
+          <Settings size={18}/> Setup Required
+        </h1>
+        <p className="text-[13px] leading-relaxed mb-3">
+          This app needs a free Firebase project before anyone can log in or save mails — that's what lets every
+          alliance's data sync safely across devices.
+        </p>
+        <p className="text-[13px] leading-relaxed mb-3">
+          Open <code className="text-[#e3b923]">index.html</code> and find the <code className="text-[#e3b923]">FIREBASE_CONFIG</code> object
+          near the top of the script. Paste your project's six config values in there. Full step-by-step
+          instructions are in <code className="text-[#e3b923]">README.md</code>.
+        </p>
+        <p className="text-[11px] text-[#7a7568]">Once that's saved and re-deployed, this screen will be replaced by the login page automatically.</p>
+      </div>
+    </CenteredScreen>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Auth screen — username + PIN, self-serve sign-up                       */
+/* ---------------------------------------------------------------------- */
+
+function AuthScreen({ onLogin }) {
+  const [mode, setMode] = useState("login"); // 'login' | 'signup'
+  const [username, setUsername] = useState("");
+  const [pin, setPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const switchMode = (m) => { setMode(m); setError(""); setPin(""); setConfirmPin(""); };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    const uname = username.trim();
+    if (!uname) { setError("Enter a username for your alliance login."); return; }
+    if (!/^[A-Za-z0-9 _-]{2,32}$/.test(uname)) { setError("Use 2–32 letters, numbers, spaces, - or _."); return; }
+    if (!/^\d{4,8}$/.test(pin)) { setError("PIN must be 4–8 digits."); return; }
+
+    setBusy(true);
+    try {
+      const docId = normalizeUsername(uname);
+      const existing = await fetchUserDoc(docId);
+
+      if (mode === "login") {
+        if (!existing) {
+          setError("No alliance login found with that username. Tap \"Create one\" below to sign up.");
+          setBusy(false);
+          return;
+        }
+        const hash = await pinHashFor(uname, pin);
+        if (hash !== existing.pinHash) {
+          setError("Incorrect PIN.");
+          setBusy(false);
+          return;
+        }
+        onLogin(docId, uname, existing);
+      } else {
+        if (existing) {
+          setError("That username is already taken — try logging in instead, or pick another name.");
+          setBusy(false);
+          return;
+        }
+        if (pin !== confirmPin) { setError("PINs don't match."); setBusy(false); return; }
+        const hash = await pinHashFor(uname, pin);
+        const initial = defaultState();
+        await createUserDoc(docId, hash, initial);
+        onLogin(docId, uname, { pinHash: hash, state: JSON.stringify(initial) });
+      }
+    } catch (err) {
+      setError("Couldn't reach the server — check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <CenteredScreen>
+      <div className="text-center mb-5">
+        <h1 className="text-xl font-black tracking-[0.06em] uppercase text-[#e3b923] flex items-center justify-center gap-2">
+          <span className="text-[#c0392b]">⚔</span> Alliance Duel HQ <span className="text-[#c0392b]">⚔</span>
+        </h1>
+        <p className="text-[10px] tracking-[0.3em] uppercase text-[#7a7568] mt-1">Mail Command Centre</p>
+      </div>
+
+      <div className="rounded-lg border border-[#8a7a4a]/50 bg-[#17140f] p-5">
+        <div className="flex gap-1.5 mb-4">
+          <button type="button" onClick={() => switchMode("login")}
+            className={`flex-1 text-[11px] font-bold uppercase tracking-wide py-2 rounded border ${mode === "login" ? "bg-[#2b2820] border-[#e3b923] text-[#f2c94a]" : "border-[#8a7a4a]/40 text-[#7a7568]"}`}>
+            Log In
+          </button>
+          <button type="button" onClick={() => switchMode("signup")}
+            className={`flex-1 text-[11px] font-bold uppercase tracking-wide py-2 rounded border ${mode === "signup" ? "bg-[#2b2820] border-[#e3b923] text-[#f2c94a]" : "border-[#8a7a4a]/40 text-[#7a7568]"}`}>
+            Create Login
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div>
+            <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Username</label>
+            <input
+              value={username}
+              onChange={e => setUsername(e.target.value)}
+              placeholder="e.g. SupZ Leader"
+              autoCapitalize="none"
+              className="w-full bg-[#0a0906] border border-[#8a7a4a]/60 rounded px-3 py-2 text-sm text-[#e3b923] focus:outline-none focus:border-[#e3b923]"
+            />
+          </div>
+          <div>
+            <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">PIN (4–8 digits)</label>
+            <input
+              type="password"
+              inputMode="numeric"
+              value={pin}
+              onChange={e => setPin(e.target.value.replace(/\D/g, ""))}
+              placeholder={mode === "signup" ? "Choose a PIN" : "Your PIN"}
+              className="w-full bg-[#0a0906] border border-[#8a7a4a]/60 rounded px-3 py-2 text-sm tracking-[0.3em] text-[#e3b923] focus:outline-none focus:border-[#e3b923]"
+            />
+          </div>
+          {mode === "signup" && (
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Confirm PIN</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                value={confirmPin}
+                onChange={e => setConfirmPin(e.target.value.replace(/\D/g, ""))}
+                placeholder="Re-type your PIN"
+                className="w-full bg-[#0a0906] border border-[#8a7a4a]/60 rounded px-3 py-2 text-sm tracking-[0.3em] text-[#e3b923] focus:outline-none focus:border-[#e3b923]"
+              />
+            </div>
+          )}
+
+          {error && (
+            <p className="text-[12px] text-[#e8a89a] bg-[#2a1210] border border-[#c0392b]/50 rounded px-3 py-2">{error}</p>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy}
+            className="w-full flex items-center justify-center gap-1.5 text-[12px] font-bold uppercase tracking-wide py-2.5 rounded bg-[#e3b923] text-[#171510] disabled:opacity-60"
+          >
+            {busy ? <Loader2 size={14} className="animate-spin"/> : <User size={14}/>}
+            {mode === "login" ? "Log In" : "Create My Alliance Login"}
+          </button>
+        </form>
+
+        <p className="text-[11px] text-[#7a7568] text-center mt-4">
+          Each alliance leader creates their own login here — nobody can see or overwrite anyone else's saved mails.
+        </p>
+      </div>
+    </CenteredScreen>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Main app                                                                */
+/* ---------------------------------------------------------------------- */
+
+function App({ docId, username, initialDoc, onLogout }) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeDay, setActiveDay] = useState(1);
@@ -368,18 +668,38 @@ export default function App() {
   const saveTimer = useRef(null);
   const firstLoad = useRef(true);
 
+  const [pinHash, setPinHash] = useState(initialDoc ? initialDoc.pinHash : "");
+  const [usingDefaultPin, setUsingDefaultPin] = useState(false);
+  const [curPin, setCurPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [confirmNewPin, setConfirmNewPin] = useState("");
+  const [pinChangeError, setPinChangeError] = useState("");
+  const [pinChangeSuccess, setPinChangeSuccess] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const linkRef = useRef(null);
+
   useEffect(() => {
-    (async () => {
-      try {
-        const res = await storage.get(STORAGE_KEY);
-        setState(res && res.value ? JSON.parse(res.value) : defaultState());
-      } catch (e) {
-        setState(defaultState());
-      } finally {
-        setLoading(false);
-      }
-    })();
+    try {
+      const parsed = initialDoc && initialDoc.state ? JSON.parse(initialDoc.state) : null;
+      setState(mergeWithDefaults(parsed));
+    } catch (e) {
+      setState(defaultState());
+    } finally {
+      setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!pinHash) return;
+      const defaultHash = await pinHashFor(username, DEFAULT_PIN);
+      if (!cancelled) setUsingDefaultPin(pinHash === defaultHash);
+    })();
+    return () => { cancelled = true; };
+  }, [pinHash, username]);
 
   const stateRef = useRef(state);
   useEffect(() => { stateRef.current = state; }, [state]);
@@ -388,14 +708,14 @@ export default function App() {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     setSaveState("saving");
     try {
-      await storage.set(STORAGE_KEY, JSON.stringify(stateRef.current));
+      await saveUserState(docId, stateRef.current);
       setSaveState("saved");
       setTimeout(() => setSaveState("idle"), 1200);
     } catch (e) {
       setSaveState("error");
       setTimeout(() => setSaveState("idle"), 2000);
     }
-  }, []);
+  }, [docId]);
 
   useEffect(() => {
     if (loading || !state) return;
@@ -418,52 +738,53 @@ export default function App() {
   const [copyFailed, setCopyFailed] = useState(false);
 
   const handleCopy = async () => {
-    // Try the modern clipboard API first.
+    const result = await copyTextToClipboard(mailText, mailRef);
+    if (result === "copied") {
+      setCopied(true);
+      setCopyFailed(false);
+      setTimeout(() => setCopied(false), 1500);
+    } else {
+      setCopyFailed(true);
+      setTimeout(() => setCopyFailed(false), 4000);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    const result = await copyTextToClipboard(window.location.href, linkRef);
+    if (result === "copied") {
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 1500);
+    }
+  };
+
+  const handleChangePin = async () => {
+    setPinChangeError("");
+    setPinChangeSuccess(false);
+    if (!/^\d{4,8}$/.test(newPin)) { setPinChangeError("New PIN must be 4–8 digits."); return; }
+    if (newPin !== confirmNewPin) { setPinChangeError("New PINs don't match."); return; }
+    setPinBusy(true);
     try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(mailText);
-        setCopied(true);
-        setCopyFailed(false);
-        setTimeout(() => setCopied(false), 1500);
+      const curHash = await pinHashFor(username, curPin);
+      if (curHash !== pinHash) {
+        setPinChangeError("Current PIN is incorrect.");
+        setPinBusy(false);
         return;
       }
-    } catch (e) { /* fall through to fallback */ }
-
-    // Fallback: select the hidden textarea and use the older copy command.
-    try {
-      const el = mailRef.current;
-      if (el) {
-        el.style.position = "static";
-        el.focus();
-        el.select();
-        el.setSelectionRange(0, el.value.length);
-        const ok = document.execCommand("copy");
-        el.style.position = "";
-        if (ok) {
-          setCopied(true);
-          setCopyFailed(false);
-          setTimeout(() => setCopied(false), 1500);
-          return;
-        }
-      }
-    } catch (e) { /* fall through */ }
-
-    // Last resort: select the text so the user can copy manually.
-    if (mailRef.current) {
-      mailRef.current.focus();
-      mailRef.current.select();
+      const newHash = await pinHashFor(username, newPin);
+      await changeUserPin(docId, newHash);
+      setPinHash(newHash);
+      setCurPin(""); setNewPin(""); setConfirmNewPin("");
+      setPinChangeSuccess(true);
+      setTimeout(() => setPinChangeSuccess(false), 2500);
+    } catch (e) {
+      setPinChangeError("Couldn't update your PIN — check your connection and try again.");
+    } finally {
+      setPinBusy(false);
     }
-    setCopyFailed(true);
-    setTimeout(() => setCopyFailed(false), 4000);
   };
 
   if (loading || !state) {
-    return (
-      <div className="min-h-screen bg-[#0b0c09] flex items-center justify-center text-[#d4a017] font-sans">
-        <Loader2 className="animate-spin mr-3" size={20} />
-        Loading Mail Command Centre…
-      </div>
-    );
+    return <LoadingScreen label="Loading your alliance's mail…" />;
   }
 
   const meta = DAY_META.find(d => d.id === activeDay);
@@ -480,6 +801,7 @@ export default function App() {
           <span className="text-[#c0392b]">⚔</span> Alliance Duel HQ <span className="text-[#c0392b]">⚔</span>
         </h1>
         <p className="text-[11px] sm:text-xs tracking-[0.3em] uppercase text-[#7a7568] mt-1.5">Mail Command Centre</p>
+        <p className="text-[10px] uppercase tracking-widest text-[#8a4a1e] mt-1">Logged in as {username}</p>
         <button
           onClick={() => setShowSettings(v => !v)}
           className="absolute right-4 top-6 w-8 h-8 rounded-full flex items-center justify-center border border-[#8a7a4a]/60 text-[#8a4a1e] hover:border-[#e3b923]"
@@ -508,9 +830,36 @@ export default function App() {
         </div>
       </div>
 
+      {usingDefaultPin && !showSettings && (
+        <div className="bg-[#2a1210] border-b border-[#c0392b]/50 px-4 py-2.5 text-[12px] text-[#e8a89a] flex items-center justify-between gap-3">
+          <span className="flex items-center gap-1.5"><AlertCircle size={13} className="shrink-0"/>You're still on the default PIN (0000) — set your own in Settings.</span>
+          <button onClick={() => setShowSettings(true)} className="shrink-0 text-[11px] font-bold uppercase underline">Fix now</button>
+        </div>
+      )}
 
       {showSettings && (
         <div className="bg-[#17140f] border-b border-[#8a7a4a]/40 px-4 py-4 space-y-3">
+
+          <div className="flex items-center justify-between pb-3 border-b border-[#8a7a4a]/30">
+            <div>
+              <p className="text-[10px] uppercase tracking-widest text-[#7a7568]">Logged in as</p>
+              <p className="text-sm font-bold text-[#e3b923]">{username}</p>
+            </div>
+            <button
+              onClick={onLogout}
+              className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1.5 rounded border border-[#8a7a4a] text-[#d4a017]"
+            >
+              <LogOut size={12}/> Log Out
+            </button>
+          </div>
+
+          {usingDefaultPin && (
+            <div className="bg-[#2a1210] border border-[#c0392b]/60 rounded p-3 text-[12px] text-[#e8a89a] flex items-start gap-1.5">
+              <AlertCircle size={13} className="shrink-0 mt-0.5"/>
+              You're still using the default PIN (0000). Set your own below so teammates can't accidentally edit your alliance's mails.
+            </div>
+          )}
+
           <div>
             <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Alliance Name / Tag</label>
             <input
@@ -537,9 +886,47 @@ export default function App() {
           >
             {saveState === "saving" ? <Loader2 size={12} className="animate-spin"/> : <Save size={12}/>} Save Settings
           </button>
+
+          <div className="pt-3 border-t border-[#8a7a4a]/30">
+            <p className="text-[10px] uppercase tracking-widest text-[#7a7568] mb-2 flex items-center gap-1.5"><KeyRound size={12}/> Change Your PIN</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
+              <input type="password" inputMode="numeric" placeholder="Current PIN" value={curPin}
+                onChange={e => setCurPin(e.target.value.replace(/\D/g, ""))}
+                className="bg-[#0a0906] border border-[#8a7a4a]/60 rounded px-2.5 py-2 text-sm tracking-[0.2em] text-[#e3b923] focus:outline-none focus:border-[#e3b923]" />
+              <input type="password" inputMode="numeric" placeholder="New PIN" value={newPin}
+                onChange={e => setNewPin(e.target.value.replace(/\D/g, ""))}
+                className="bg-[#0a0906] border border-[#8a7a4a]/60 rounded px-2.5 py-2 text-sm tracking-[0.2em] text-[#e3b923] focus:outline-none focus:border-[#e3b923]" />
+              <input type="password" inputMode="numeric" placeholder="Confirm New PIN" value={confirmNewPin}
+                onChange={e => setConfirmNewPin(e.target.value.replace(/\D/g, ""))}
+                className="bg-[#0a0906] border border-[#8a7a4a]/60 rounded px-2.5 py-2 text-sm tracking-[0.2em] text-[#e3b923] focus:outline-none focus:border-[#e3b923]" />
+            </div>
+            {pinChangeError && <p className="text-[11px] text-[#e8a89a] mb-2">{pinChangeError}</p>}
+            {pinChangeSuccess && <p className="text-[11px] text-[#7ac47a] mb-2 flex items-center gap-1"><Check size={12}/> PIN updated.</p>}
+            <button
+              onClick={handleChangePin}
+              disabled={pinBusy}
+              className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide px-3 py-1.5 rounded border border-[#8a7a4a] text-[#d4a017] disabled:opacity-60"
+            >
+              {pinBusy ? <Loader2 size={12} className="animate-spin"/> : <KeyRound size={12}/>} Update PIN
+            </button>
+          </div>
+
+          <div className="pt-3 border-t border-[#8a7a4a]/30">
+            <button
+              onClick={handleCopyLink}
+              className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide px-3 py-1.5 rounded border border-[#8a7a4a] text-[#d4a017]"
+            >
+              <Link2 size={12}/> {linkCopied ? "Link Copied" : "Copy App Link to Invite Others"}
+            </button>
+            <p className="text-[11px] text-[#7a7568] mt-1.5">
+              Anyone you send this link to can create their own alliance login — their saved mails stay separate from yours.
+            </p>
+            <textarea ref={linkRef} readOnly value={window.location.href} className="sr-only" />
+          </div>
+
           <button
             onClick={() => setShowGlobal(v => !v)}
-            className="text-xs font-semibold uppercase tracking-wide text-[#8a4a1e] flex items-center gap-1"
+            className="text-xs font-semibold uppercase tracking-wide text-[#8a4a1e] flex items-center gap-1 pt-1"
           >
             {showGlobal ? <ChevronUp size={13}/> : <ChevronDown size={13}/>}
             Edit alliance-wide content (intro, tips, pinned note, sign-off)
@@ -855,16 +1242,72 @@ export default function App() {
         </div>
 
         <p className="text-center text-[10px] text-[#d8d0bc] mt-4">
-          Tap Save any time you make an edit — it's stored on this device, so it'll be here next time you open the app.
+          Tap Save any time you make an edit — it's stored under your login, so it'll be here next time you sign in from any device.
         </p>
       </div>
     </div>
   );
 }
 
+/* ---------------------------------------------------------------------- */
+/* Root — handles session restore, login/signup, and switching accounts   */
+/* ---------------------------------------------------------------------- */
+
+function Root() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [session, setSession] = useState(null);
+  const [initialDoc, setInitialDoc] = useState(null);
+
+  useEffect(() => {
+    if (!FIREBASE_READY) { setAuthChecked(true); return; }
+    (async () => {
+      const saved = loadSession();
+      if (saved && saved.docId) {
+        try {
+          const existing = await fetchUserDoc(saved.docId);
+          if (existing) {
+            setSession(saved);
+            setInitialDoc(existing);
+          } else {
+            clearPersistedSession();
+          }
+        } catch (e) {
+          // Offline or unreachable: don't trap the user on a blank screen.
+          clearPersistedSession();
+        }
+      }
+      setAuthChecked(true);
+    })();
+  }, []);
+
+  const handleLogin = (docId, uname, docData) => {
+    const s = { docId, username: uname };
+    setSession(s);
+    persistSession(s);
+    setInitialDoc(docData);
+  };
+  const handleLogout = () => {
+    clearPersistedSession();
+    setSession(null);
+    setInitialDoc(null);
+  };
+
+  if (!FIREBASE_READY) return <SetupRequiredScreen />;
+  if (!authChecked) return <LoadingScreen label="Checking your login…" />;
+  if (!session) return <AuthScreen onLogin={handleLogin} />;
+  return (
+    <App
+      key={session.docId}
+      docId={session.docId}
+      username={session.username}
+      initialDoc={initialDoc}
+      onLogout={handleLogout}
+    />
+  );
+}
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
-root.render(<App />);
+root.render(<Root />);
 
 </script>
 </body>
