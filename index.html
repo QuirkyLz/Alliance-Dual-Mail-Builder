@@ -303,6 +303,23 @@ const DEFAULT_PINNED = "📌 Please note there may be additional specific reques
 const DEFAULT_CLOSING = "Play respectfully and have fun! 🙌";
 const DEFAULT_PEACE = "Today is Peace Day. No attacks on other Head Quarters — the only targets allowed are your own farms. Stand down, reinforce, heal up, and get ready for tomorrow's Vehicle Modification push.";
 
+// Every heading / fixed line of wording that appears in the mail. All editable.
+const DEFAULT_LABELS = {
+  eventTitle: "Alliance Duel / VS",
+  tasks: "📋 Today's Tasks",
+  strategy: "📌 Strategy for the Day",
+  prep: "⏰ Full Preparedness Timeline — Today",
+  tips: "💡 Tips for the Alliance Duel",
+  champions: "🏆 Last Week's Top Performers",
+  duelMvp: "Alliance Duel MVP",
+  contribLeader: "Weekly Contribution Leader",
+  champCheer: "Amazing work — let's beat it this week!",
+  peaceTitle: "🕊 Peace Day — Stand Down 🕊",
+  peacePrepTitle: "🔧 Get Ready for Monday — Day 1: Vehicle Modification",
+  peacePrepIntro: "Stockpile these now so you're ready the second Day 1 starts:",
+  teamName: "Leadership Team",
+};
+
 // Apocalypse-time base schedule, 6 slots / 4 hrs apart, per day
 const PREP_BASE = {
   1: [["00:00","Shelter Upgrade"],["04:00","Age of Science"],["08:00","Mod Vehicle Boost"],["12:00","Hero Progression"],["16:00","Army Expansion"],["20:00","Mod Vehicle Boost"]],
@@ -314,15 +331,20 @@ const PREP_BASE = {
   7: [["00:00","Mod Vehicle Boost"],["04:00","Shelter Upgrade"],["08:00","Army Expansion"],["12:00","Age of Science"],["16:00","Hero Progression"],["20:00","Army Expansion"]],
 };
 
+// Handles half-hour offsets too (e.g. 5.5) and negative shifts.
 function shiftTime(hhmm, offsetHours) {
-  const [h, m] = hhmm.split(":").map(Number);
-  let nh = (h + offsetHours) % 24;
-  if (nh < 0) nh += 24;
-  return `${String(nh).padStart(2,"0")}:${String(m).padStart(2,"0")}`;
+  const [h, m] = String(hhmm).split(":").map(Number);
+  const total = (((h * 60 + (m || 0) + Math.round((Number(offsetHours) || 0) * 60)) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2,"0")}:${String(total % 60).padStart(2,"0")}`;
 }
-function prepScheduleFor(dayId, offsetHours) {
-  return PREP_BASE[dayId].map(([t, theme]) => ({ time: shiftTime(t, offsetHours), theme }))
+// Rows are stored in Apocalypse (base) time; this converts to the time players see.
+function prepScheduleFor(rows, offsetHours) {
+  return rows
+    .map(r => ({ id: r.id, time: shiftTime(r.time, offsetHours), theme: r.theme }))
     .sort((a,b) => a.time.localeCompare(b.time));
+}
+function defaultPrep(dayId) {
+  return PREP_BASE[dayId].map(([time, theme]) => ({ id: uid(), time, theme }));
 }
 
 function defaultState() {
@@ -333,10 +355,15 @@ function defaultState() {
       banner: DEFAULT_BANNER,
       tasks: DEFAULT_TASKS[d].map(t => ({ ...t })),
       strategy: DEFAULT_STRATEGY[d].map(s => ({ ...s })),
+      prep: defaultPrep(d),
     };
   }
+  const dayMeta = {};
+  DAY_META.forEach(m => { dayMeta[m.id] = { theme: m.theme, emoji: m.emoji }; });
   return {
     settings: { allianceName: "", offsetHours: 12 },
+    dayMeta,
+    labels: { ...DEFAULT_LABELS },
     global: {
       intro: DEFAULT_INTRO,
       tips: DEFAULT_TIPS.map(t => ({ ...t })),
@@ -357,9 +384,16 @@ function mergeWithDefaults(parsed) {
   const days = {};
   for (const d of [1,2,3,4,5,6]) {
     days[d] = { ...base.days[d], ...((parsed.days || {})[d] || {}) };
+    if (!Array.isArray(days[d].prep)) days[d].prep = base.days[d].prep;
+  }
+  const dayMeta = {};
+  for (const d of [1,2,3,4,5,6,7]) {
+    dayMeta[d] = { ...base.dayMeta[d], ...((parsed.dayMeta || {})[d] || {}) };
   }
   return {
     settings: { ...base.settings, ...(parsed.settings || {}) },
+    dayMeta,
+    labels: { ...base.labels, ...(parsed.labels || {}) },
     global: { ...base.global, ...(parsed.global || {}) },
     days,
     peace: { ...base.peace, ...(parsed.peace || {}) },
@@ -368,29 +402,37 @@ function mergeWithDefaults(parsed) {
 }
 
 function buildMail(dayId, state) {
-  const meta = DAY_META.find(d => d.id === dayId);
+  const dm = state.dayMeta[dayId];
+  const L = state.labels;
   const allianceName = state.settings.allianceName || "Our Alliance";
   const lines = [];
+  // A heading line is skipped entirely if the leader blanks it out.
+  const head = (text, colon = true) => {
+    const h = (text || "").trim().toUpperCase();
+    if (h) lines.push(colon ? `${h}:` : h);
+  };
 
-  lines.push(`⚔ ALLIANCE DUEL / VS — DAY ${dayId}: ${meta.theme.toUpperCase()} ${meta.emoji} ⚔`);
+  lines.push(`⚔ ${(L.eventTitle || "").trim().toUpperCase()} — DAY ${dayId}: ${dm.theme.trim().toUpperCase()} ${dm.emoji} ⚔`);
   lines.push("");
 
   if (dayId === 7) {
-    lines.push("🕊 PEACE DAY — STAND DOWN 🕊");
+    head(L.peaceTitle, false);
     lines.push(state.peace.rules.trim());
     lines.push("");
-    lines.push("🔧 GET READY FOR MONDAY — DAY 1: VEHICLE MODIFICATION");
-    lines.push("Stockpile these now so you're ready the second Day 1 starts:");
+    head(L.peacePrepTitle, false);
+    if ((L.peacePrepIntro || "").trim()) lines.push(L.peacePrepIntro.trim());
     state.days[1].tasks.forEach(t => lines.push(`  • ${t.name}${t.points ? ` (${t.points} pts)` : ""}`));
     lines.push("");
   } else {
     const d = state.days[dayId];
 
     if (dayId === 1) {
-      lines.push(`🏆 LAST WEEK'S TOP PERFORMERS${state.champions.weekLabel ? ` — ${state.champions.weekLabel}` : ""}`);
-      lines.push(`Alliance Duel MVP: ${state.champions.duelTop || "—"}${state.champions.duelScore ? ` (${state.champions.duelScore} pts)` : ""}`);
-      lines.push(`Weekly Contribution Leader: ${state.champions.contribTop || "—"}${state.champions.contribScore ? ` (${state.champions.contribScore})` : ""}`);
-      lines.push("Amazing work — let's beat it this week!");
+      const wk = state.champions.weekLabel ? ` — ${state.champions.weekLabel}` : "";
+      const h = (L.champions || "").trim().toUpperCase();
+      if (h) lines.push(`${h}${wk}`);
+      lines.push(`${L.duelMvp}: ${state.champions.duelTop || "—"}${state.champions.duelScore ? ` (${state.champions.duelScore} pts)` : ""}`);
+      lines.push(`${L.contribLeader}: ${state.champions.contribTop || "—"}${state.champions.contribScore ? ` (${state.champions.contribScore})` : ""}`);
+      if ((L.champCheer || "").trim()) lines.push(L.champCheer.trim());
       lines.push("");
     }
 
@@ -398,7 +440,7 @@ function buildMail(dayId, state) {
     lines.push("");
     lines.push(d.tagline.trim());
     lines.push("");
-    lines.push("📋 TODAY'S TASKS:");
+    head(L.tasks);
     d.tasks.forEach(t => lines.push(`✅ ${t.name}${t.points ? ` — ${t.points} pts` : ""}`));
     lines.push("");
 
@@ -407,23 +449,23 @@ function buildMail(dayId, state) {
       lines.push("");
     }
 
-    lines.push("📌 STRATEGY FOR THE DAY:");
+    head(L.strategy);
     d.strategy.forEach(s => lines.push(s.text));
     lines.push("");
 
-    lines.push("⏰ FULL PREPAREDNESS TIMELINE — TODAY:");
-    prepScheduleFor(dayId, state.settings.offsetHours).forEach(r => lines.push(`${r.time} — ${r.theme}`));
+    head(L.prep);
+    prepScheduleFor(d.prep, state.settings.offsetHours).forEach(r => lines.push(`${r.time} — ${r.theme}`));
     lines.push("");
   }
 
-  lines.push("💡 TIPS FOR THE ALLIANCE DUEL:");
+  head(L.tips);
   state.global.tips.forEach(t => lines.push(t.text));
   lines.push("");
   lines.push(state.global.pinnedNote.trim());
   lines.push("");
   lines.push(state.global.closing.trim());
   lines.push("");
-  lines.push(`[${allianceName}] — Leadership Team`);
+  lines.push(`[${allianceName}] — ${(L.teamName || "").trim()}`);
 
   return lines.join("\n");
 }
@@ -437,6 +479,19 @@ function PointsBadge({ points }) {
       <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-b from-[#f2c94a] to-[#c9821a] border border-[#7a5a10] shrink-0" />
       <span className="font-mono text-[11px] font-bold text-[#f2c94a]">{points}</span>
     </span>
+  );
+}
+
+// Small text box used to rename section headings / fixed wording while in Edit mode.
+function LabelInput({ value, onChange, onBlur, className = "", placeholder = "Heading", plain = false }) {
+  return (
+    <input
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      onBlur={onBlur}
+      placeholder={placeholder}
+      className={`w-full bg-white/8 border border-[#4a4438] rounded px-2 py-1 text-[12px] ${plain ? "font-normal" : "font-bold"} normal-case tracking-normal text-[#d8d0bc] focus:outline-none focus:border-[#8a7a4a] ${className}`}
+    />
   );
 }
 
@@ -734,6 +789,24 @@ function App({ docId, username, initialDoc, onLogout }) {
   const setGlobal = useCallback((patch) => {
     setState(s => ({ ...s, global: { ...s.global, ...patch } }));
   }, []);
+  const setLabel = useCallback((key, val) => {
+    setState(s => ({ ...s, labels: { ...s.labels, [key]: val } }));
+  }, []);
+  const setSettings = useCallback((patch) => {
+    setState(s => ({ ...s, settings: { ...s.settings, ...patch } }));
+  }, []);
+  const setDayMeta = useCallback((dayId, patch) => {
+    setState(s => ({ ...s, dayMeta: { ...s.dayMeta, [dayId]: { ...s.dayMeta[dayId], ...patch } } }));
+  }, []);
+  // Edit a day's Full Preparedness rows. fn gets (rows, offsetHours) and returns the new rows.
+  const updatePrep = useCallback((dayId, fn) => {
+    setState(s => ({
+      ...s,
+      days: { ...s.days, [dayId]: { ...s.days[dayId], prep: fn(s.days[dayId].prep, s.settings.offsetHours) } },
+    }));
+  }, []);
+  const sortPrepRows = (rows, off) =>
+    [...rows].sort((a, b) => shiftTime(a.time, off).localeCompare(shiftTime(b.time, off)));
 
   const mailText = useMemo(() => state ? buildMail(activeDay, state) : "", [state, activeDay]);
   const mailRef = useRef(null);
@@ -790,6 +863,8 @@ function App({ docId, username, initialDoc, onLogout }) {
   }
 
   const meta = DAY_META.find(d => d.id === activeDay);
+  const dm = state.dayMeta[activeDay];
+  const L = state.labels;
   const isPeace = activeDay === 7;
 
   return (
@@ -994,16 +1069,43 @@ function App({ docId, username, initialDoc, onLogout }) {
         <div className="rounded-lg overflow-hidden shadow-xl border border-[#8a7a4a]/50">
           {/* Card header */}
           <div className="bg-gradient-to-b from-[#2b2820] to-[#171510] px-5 py-4 flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg sm:text-xl font-bold text-[#f2c94a]">
-                Day {meta.id} — {meta.theme} <span>{meta.emoji}</span>
-              </h2>
-              <p className="text-[10px] uppercase tracking-[0.2em] text-[#7a7568] mt-0.5">Alliance Duel / VS</p>
+            <div className="min-w-0 flex-1">
+              {editMode ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-lg font-bold text-[#f2c94a] shrink-0">Day {meta.id} —</span>
+                    <input
+                      value={dm.theme}
+                      onChange={e => setDayMeta(activeDay, { theme: e.target.value })} onBlur={saveNow}
+                      aria-label="Day name"
+                      className="min-w-0 flex-1 basis-32 bg-white/8 border border-[#4a4438] rounded px-2 py-1 text-[15px] font-bold text-[#f2c94a] focus:outline-none focus:border-[#8a7a4a]"
+                    />
+                    <input
+                      value={dm.emoji}
+                      onChange={e => setDayMeta(activeDay, { emoji: e.target.value })} onBlur={saveNow}
+                      aria-label="Day emoji"
+                      className="w-14 bg-white/8 border border-[#4a4438] rounded px-2 py-1 text-[15px] text-center focus:outline-none focus:border-[#8a7a4a]"
+                    />
+                  </div>
+                  <LabelInput value={L.eventTitle} onChange={v => setLabel("eventTitle", v)} onBlur={saveNow} placeholder="Event title" className="max-w-[16rem]" />
+                </div>
+              ) : (
+                <>
+                  <h2 className="text-lg sm:text-xl font-bold text-[#f2c94a]">
+                    Day {meta.id} — {dm.theme} <span>{dm.emoji}</span>
+                  </h2>
+                  <p className="text-[10px] uppercase tracking-[0.2em] text-[#7a7568] mt-0.5">{L.eventTitle}</p>
+                </>
+              )}
             </div>
             <div className="flex gap-2 shrink-0 flex-wrap justify-end">
               <button
                 onClick={() => {
-                  if (editMode) saveNow();
+                  if (editMode) {
+                    // tidy the Full Preparedness rows into time order when finishing an edit
+                    for (const d of [1,2,3,4,5,6]) updatePrep(d, sortPrepRows);
+                    saveNow();
+                  }
                   setEditMode(v => !v);
                 }}
                 className={`flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1.5 rounded border ${
@@ -1042,13 +1144,15 @@ function App({ docId, username, initialDoc, onLogout }) {
             {isPeace ? (
               <>
                 <section className="mb-5 bg-white/5 border-l-4 border-[#5c6b3a] rounded p-3.5">
-                  <div className="flex items-center gap-2 mb-1.5 text-[#a8b98a] font-bold text-xs uppercase tracking-widest">
-                    <HandHeart size={14}/> Peace Day — Stand Down
+                  <div className="mb-1.5 text-[#a8b98a] font-bold text-xs uppercase tracking-widest">
+                    {editMode
+                      ? <LabelInput value={L.peaceTitle} onChange={v => setLabel("peaceTitle", v)} onBlur={saveNow} />
+                      : L.peaceTitle}
                   </div>
                   {editMode ? (
                     <textarea
                       value={state.peace.rules}
-                      onChange={e => setState(s => ({ ...s, peace: { rules: e.target.value } }))} onBlur={saveNow}
+                      onChange={e => setState(s => ({ ...s, peace: { ...s.peace, rules: e.target.value } }))} onBlur={saveNow}
                       rows={4}
                       className="w-full bg-white/8 border border-[#4a4438] rounded px-2.5 py-2 text-[13px] focus:outline-none"
                     />
@@ -1058,9 +1162,16 @@ function App({ docId, username, initialDoc, onLogout }) {
                 </section>
 
                 <section className="mb-5">
-                  <div className="flex items-center gap-1.5 mb-2 text-[#c0392b] font-bold text-xs uppercase tracking-widest">
-                    <Wrench size={13}/> Prep Checklist for Monday — Day 1: Vehicle Modification
+                  <div className="mb-2 text-[#c0392b] font-bold text-xs uppercase tracking-widest">
+                    {editMode
+                      ? <LabelInput value={L.peacePrepTitle} onChange={v => setLabel("peacePrepTitle", v)} onBlur={saveNow} />
+                      : L.peacePrepTitle}
                   </div>
+                  {editMode ? (
+                    <LabelInput value={L.peacePrepIntro} onChange={v => setLabel("peacePrepIntro", v)} onBlur={saveNow} placeholder="Intro line above the checklist" plain className="mb-2" />
+                  ) : (
+                    L.peacePrepIntro && <p className="text-[12px] text-[#8f8975] mb-2">{L.peacePrepIntro}</p>
+                  )}
                   <ul className="space-y-1.5">
                     {state.days[1].tasks.map(t => (
                       <li key={t.id} className="flex justify-between text-[13px] border-b border-[#4a4438]/40 py-1.5">
@@ -1077,8 +1188,10 @@ function App({ docId, username, initialDoc, onLogout }) {
                 {/* Champions - Day 1 only, shown at the very top */}
                 {activeDay === 1 && (
                   <section className="mb-5 bg-white/5 border border-[#8a4a1e] rounded p-3.5">
-                    <div className="flex items-center gap-1.5 mb-2 text-[#8a7a4a] font-bold text-xs uppercase tracking-widest">
-                      <Trophy size={14}/> Last Week's Top Performers
+                    <div className="mb-2 text-[#8a7a4a] font-bold text-xs uppercase tracking-widest">
+                      {editMode
+                        ? <LabelInput value={L.champions} onChange={v => setLabel("champions", v)} onBlur={saveNow} />
+                        : L.champions}
                     </div>
                     {editMode ? (
                       <div className="grid grid-cols-2 gap-2">
@@ -1087,21 +1200,39 @@ function App({ docId, username, initialDoc, onLogout }) {
                         <input placeholder="MVP score" value={state.champions.duelScore} onChange={e => setState(s => ({ ...s, champions: { ...s.champions, duelScore: e.target.value } }))} onBlur={saveNow} className="bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
                         <input placeholder="Contribution leader" value={state.champions.contribTop} onChange={e => setState(s => ({ ...s, champions: { ...s.champions, contribTop: e.target.value } }))} onBlur={saveNow} className="bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
                         <input placeholder="Contribution score" value={state.champions.contribScore} onChange={e => setState(s => ({ ...s, champions: { ...s.champions, contribScore: e.target.value } }))} onBlur={saveNow} className="bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px]" />
+                        <p className="col-span-2 text-[10px] uppercase tracking-widest text-[#7a7568] pt-1.5 border-t border-[#4a4438]/50">Wording used in the mail</p>
+                        <LabelInput value={L.duelMvp} onChange={v => setLabel("duelMvp", v)} onBlur={saveNow} placeholder="MVP label" plain />
+                        <LabelInput value={L.contribLeader} onChange={v => setLabel("contribLeader", v)} onBlur={saveNow} placeholder="Contribution label" plain />
+                        <LabelInput value={L.champCheer} onChange={v => setLabel("champCheer", v)} onBlur={saveNow} placeholder="Closing cheer line" plain className="col-span-2" />
                       </div>
                     ) : (
                       <div className="text-[13px] space-y-0.5">
                         {state.champions.weekLabel && <p className="text-[11px] text-[#8f8975] mb-1">{state.champions.weekLabel}</p>}
-                        <p>Alliance Duel MVP: <b>{state.champions.duelTop || "—"}</b>{state.champions.duelScore && ` (${state.champions.duelScore} pts)`}</p>
-                        <p>Weekly Contribution Leader: <b>{state.champions.contribTop || "—"}</b>{state.champions.contribScore && ` (${state.champions.contribScore})`}</p>
+                        <p>{L.duelMvp}: <b>{state.champions.duelTop || "—"}</b>{state.champions.duelScore && ` (${state.champions.duelScore} pts)`}</p>
+                        <p>{L.contribLeader}: <b>{state.champions.contribTop || "—"}</b>{state.champions.contribScore && ` (${state.champions.contribScore})`}</p>
+                        {L.champCheer && <p className="text-[12px] italic text-[#8f8975] pt-1">{L.champCheer}</p>}
                       </div>
                     )}
                   </section>
                 )}
 
                 {/* Intro */}
-                <blockquote className="border-l-4 border-[#8a4a1e] pl-3.5 mb-4 text-[13px] leading-relaxed italic text-[#c7bfa8]">
-                  {state.global.intro}
-                </blockquote>
+                {editMode ? (
+                  <div className="mb-4">
+                    <textarea
+                      value={state.global.intro}
+                      onChange={e => setGlobal({ intro: e.target.value })} onBlur={saveNow}
+                      rows={3}
+                      aria-label="Welcome intro"
+                      className="w-full bg-white/6 border border-[#4a4438] rounded px-2.5 py-2 text-[13px] leading-relaxed italic text-[#c7bfa8] focus:outline-none focus:border-[#8a7a4a]"
+                    />
+                    <p className="text-[10px] text-[#8f8975] mt-1">Welcome intro — shown on every day (except Peace Day).</p>
+                  </div>
+                ) : (
+                  <blockquote className="border-l-4 border-[#8a4a1e] pl-3.5 mb-4 text-[13px] leading-relaxed italic text-[#c7bfa8]">
+                    {state.global.intro}
+                  </blockquote>
+                )}
 
                 {/* Tagline */}
                 {editMode ? (
@@ -1116,8 +1247,10 @@ function App({ docId, username, initialDoc, onLogout }) {
 
                 {/* Today's tasks */}
                 <section className="mb-5">
-                  <div className="flex items-center gap-1.5 mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
-                    📋 Today's Tasks
+                  <div className="mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
+                    {editMode
+                      ? <LabelInput value={L.tasks} onChange={v => setLabel("tasks", v)} onBlur={saveNow} />
+                      : L.tasks}
                   </div>
                   {editMode ? (
                     <div className="space-y-2">
@@ -1156,8 +1289,10 @@ function App({ docId, username, initialDoc, onLogout }) {
 
                 {/* Strategy */}
                 <section className="mb-5">
-                  <div className="flex items-center gap-1.5 mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
-                    📌 Strategy for the Day
+                  <div className="mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
+                    {editMode
+                      ? <LabelInput value={L.strategy} onChange={v => setLabel("strategy", v)} onBlur={saveNow} />
+                      : L.strategy}
                   </div>
                   {editMode ? (
                     <div className="bg-white/5 border border-[#8a4a1e] rounded p-2.5">
@@ -1174,44 +1309,154 @@ function App({ docId, username, initialDoc, onLogout }) {
 
                 {/* Full Preparedness */}
                 <section className="mb-5">
-                  <div className="flex items-center gap-1.5 mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
-                    <Clock size={13}/> Full Preparedness Timeline — Today
+                  <div className="mb-2 text-[#c7bfa8] font-bold text-xs uppercase tracking-widest">
+                    {editMode
+                      ? <LabelInput value={L.prep} onChange={v => setLabel("prep", v)} onBlur={saveNow} />
+                      : L.prep}
                   </div>
-                  <div className="border border-[#8a4a1e] rounded overflow-hidden bg-white/5">
-                    {prepScheduleFor(activeDay, state.settings.offsetHours).map((r,i) => (
-                      <div key={i} className={`flex justify-between px-3 py-1.5 text-[13px] ${i%2? "bg-white/30":""}`}>
-                        <span className="font-mono text-[#8a7a4a]">{r.time}</span>
-                        <span>{r.theme}</span>
+                  {editMode ? (
+                    <div className="border border-[#8a4a1e] rounded bg-white/5 p-2.5 space-y-2">
+                      {state.days[activeDay].prep.map(r => (
+                        <div key={r.id} className="flex gap-2 items-center">
+                          <input
+                            type="time"
+                            aria-label="Start time"
+                            value={shiftTime(r.time, state.settings.offsetHours)}
+                            onChange={e => {
+                              const v = e.target.value;
+                              if (!v) return;
+                              updatePrep(activeDay, (rows, off) => rows.map(x => x.id === r.id ? { ...x, time: shiftTime(v, -off) } : x));
+                            }}
+                            onBlur={saveNow}
+                            className="w-28 shrink-0 bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px] font-mono text-[#e3b923] focus:outline-none focus:border-[#8a7a4a]"
+                          />
+                          <input
+                            value={r.theme}
+                            aria-label="Activity"
+                            placeholder="Activity name"
+                            onChange={e => {
+                              const v = e.target.value;
+                              updatePrep(activeDay, rows => rows.map(x => x.id === r.id ? { ...x, theme: v } : x));
+                            }}
+                            onBlur={saveNow}
+                            className="flex-1 min-w-0 bg-white/8 border border-[#4a4438] rounded px-2 py-1.5 text-[13px] focus:outline-none focus:border-[#8a7a4a]"
+                          />
+                          <button
+                            onClick={() => { updatePrep(activeDay, rows => rows.filter(x => x.id !== r.id)); }}
+                            aria-label="Remove this slot"
+                            className="w-8 h-8 shrink-0 flex items-center justify-center rounded border border-[#4a4438] text-[#c0392b]"
+                          ><Trash2 size={12}/></button>
+                        </div>
+                      ))}
+                      <div className="flex items-center gap-4 pt-1">
+                        <button
+                          onClick={() => updatePrep(activeDay, (rows, off) => [...rows, { id: uid(), time: shiftTime("12:00", -off), theme: "" }])}
+                          className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-[#8a7a4a]"
+                        ><Plus size={12}/> Add Slot</button>
+                        <button
+                          onClick={() => {
+                            if (window.confirm("Reset this day's Full Preparedness schedule back to the default?")) {
+                              updatePrep(activeDay, () => defaultPrep(activeDay));
+                            }
+                          }}
+                          className="text-[11px] font-semibold uppercase tracking-wide text-[#8a7a4a] hover:text-[#c0392b]"
+                        >Reset to default</button>
                       </div>
-                    ))}
-                  </div>
+                      <p className="text-[10px] text-[#8f8975]">
+                        Times are exactly what players will see in the mail (your time offset is applied automatically). Rows are put in time order when you tap Done.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="border border-[#8a4a1e] rounded overflow-hidden bg-white/5">
+                      {prepScheduleFor(state.days[activeDay].prep, state.settings.offsetHours).map((r,i) => (
+                        <div key={r.id} className={`flex justify-between px-3 py-1.5 text-[13px] ${i%2? "bg-white/30":""}`}>
+                          <span className="font-mono text-[#8a7a4a]">{r.time}</span>
+                          <span>{r.theme}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
               </>
             )}
 
             {/* Tips - global, always shown */}
             <section className="mb-5">
-              <div className="flex items-center gap-1.5 mb-2 text-[#a8c47a] font-bold text-xs uppercase tracking-widest">
-                💡 Tips for the Alliance Duel
+              <div className="mb-2 text-[#a8c47a] font-bold text-xs uppercase tracking-widest">
+                {editMode
+                  ? <LabelInput value={L.tips} onChange={v => setLabel("tips", v)} onBlur={saveNow} />
+                  : L.tips}
               </div>
-              <ul className="space-y-1.5 bg-white/5 border-l-4 border-[#5c7a3a] rounded p-3">
-                {state.global.tips.map(t => (
-                  <li key={t.id} className="text-[13px] leading-relaxed">{t.text}</li>
-                ))}
-              </ul>
+              {editMode ? (
+                <div className="bg-white/5 border-l-4 border-[#5c7a3a] rounded p-2.5">
+                  <EditableList items={state.global.tips} onChange={(tips) => setGlobal({ tips })} placeholder="Save X for Day Y..." onBlurSave={saveNow} />
+                  <p className="text-[10px] text-[#8f8975] mt-2">These tips appear in every day's mail.</p>
+                </div>
+              ) : (
+                <ul className="space-y-1.5 bg-white/5 border-l-4 border-[#5c7a3a] rounded p-3">
+                  {state.global.tips.map(t => (
+                    <li key={t.id} className="text-[13px] leading-relaxed">{t.text}</li>
+                  ))}
+                </ul>
+              )}
             </section>
 
             {/* Pinned note */}
             <section className="mb-4 bg-white/6 border border-[#8a4a1e] rounded p-3">
-              <p className="text-[12px] leading-relaxed flex items-start gap-1.5">
-                <Pin size={12} className="mt-0.5 shrink-0"/> {state.global.pinnedNote.replace(/^📌\s*/, "")}
-              </p>
+              {editMode ? (
+                <>
+                  <textarea
+                    value={state.global.pinnedNote}
+                    onChange={e => setGlobal({ pinnedNote: e.target.value })} onBlur={saveNow}
+                    rows={2}
+                    aria-label="Pinned note"
+                    className="w-full bg-white/8 border border-[#4a4438] rounded px-2.5 py-2 text-[12px] leading-relaxed focus:outline-none focus:border-[#8a7a4a]"
+                  />
+                  <p className="text-[10px] text-[#8f8975] mt-1">Pinned note — shown on every day.</p>
+                </>
+              ) : (
+                <p className="text-[12px] leading-relaxed flex items-start gap-1.5">
+                  <Pin size={12} className="mt-0.5 shrink-0"/> {state.global.pinnedNote.replace(/^📌\s*/, "")}
+                </p>
+              )}
             </section>
 
-            <p className="text-center text-[12px] italic text-[#8f8975] mb-1">{state.global.closing}</p>
-            <p className="text-center text-[11px] uppercase tracking-widest text-[#7a7568]">
-              [{state.settings.allianceName || "Your Alliance Name"}] — Leadership Team
-            </p>
+            {editMode ? (
+              <div className="space-y-2">
+                <input
+                  value={state.global.closing}
+                  onChange={e => setGlobal({ closing: e.target.value })} onBlur={saveNow}
+                  aria-label="Sign-off line"
+                  placeholder="Sign-off line"
+                  className="w-full bg-white/8 border border-[#4a4438] rounded px-2.5 py-1.5 text-[12px] text-center italic focus:outline-none focus:border-[#8a7a4a]"
+                />
+                <div className="flex items-center gap-1.5 justify-center">
+                  <span className="text-[#7a7568]">[</span>
+                  <input
+                    value={state.settings.allianceName || ""}
+                    onChange={e => setSettings({ allianceName: e.target.value })} onBlur={saveNow}
+                    aria-label="Alliance name"
+                    placeholder="Alliance name"
+                    className="min-w-0 flex-1 max-w-[10rem] bg-white/8 border border-[#4a4438] rounded px-2 py-1 text-[12px] text-center focus:outline-none focus:border-[#8a7a4a]"
+                  />
+                  <span className="text-[#7a7568]">] —</span>
+                  <input
+                    value={L.teamName}
+                    onChange={e => setLabel("teamName", e.target.value)} onBlur={saveNow}
+                    aria-label="Signature team name"
+                    placeholder="Leadership Team"
+                    className="min-w-0 flex-1 max-w-[10rem] bg-white/8 border border-[#4a4438] rounded px-2 py-1 text-[12px] text-center focus:outline-none focus:border-[#8a7a4a]"
+                  />
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="text-center text-[12px] italic text-[#8f8975] mb-1">{state.global.closing}</p>
+                <p className="text-center text-[11px] uppercase tracking-widest text-[#7a7568]">
+                  [{state.settings.allianceName || "Your Alliance Name"}] — {L.teamName}
+                </p>
+              </>
+            )}
           </div>
 
           {/* Torn-edge accent, like the in-game event cards */}
