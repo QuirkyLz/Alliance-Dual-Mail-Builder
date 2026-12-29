@@ -41,7 +41,8 @@ import * as ReactDOM from "react-dom/client";
 import {
   Swords, Clock, Trophy, Copy, Plus, Trash2, Settings, Check,
   Wrench, Home, FlaskConical, Award, HandHeart, Loader2, ChevronDown,
-  ChevronUp, Pin, Sparkles, Save, AlertCircle, LogOut, KeyRound, Link2, User
+  ChevronUp, Pin, Sparkles, Save, AlertCircle, LogOut, KeyRound, Link2, User,
+  ArrowLeft, Search, FolderPlus
 } from "lucide-react";
 import { initializeApp } from "firebase/app";
 import {
@@ -173,6 +174,10 @@ const DAY_META = [
 ];
 
 const uid = () => Math.random().toString(36).slice(2, 10);
+
+// The in-game mail limit, and a character counter (counts emoji as one character).
+const MAIL_CHAR_LIMIT = 3000;
+const charCount = (str) => Array.from(str || "").length;
 const T = (name, points = "") => ({ id: uid(), name, points });
 const S = (text) => ({ id: uid(), text });
 
@@ -372,6 +377,7 @@ function defaultState() {
     },
     days,
     peace: { rules: DEFAULT_PEACE },
+    mails: { categories: [], items: [] },
     champions: { weekLabel: "", duelTop: "", duelScore: "", contribTop: "", contribScore: "" },
   };
 }
@@ -397,6 +403,10 @@ function mergeWithDefaults(parsed) {
     global: { ...base.global, ...(parsed.global || {}) },
     days,
     peace: { ...base.peace, ...(parsed.peace || {}) },
+    mails: {
+      categories: Array.isArray((parsed.mails || {}).categories) ? parsed.mails.categories : [],
+      items: Array.isArray((parsed.mails || {}).items) ? parsed.mails.items : [],
+    },
     champions: { ...base.champions, ...(parsed.champions || {}) },
   };
 }
@@ -710,6 +720,316 @@ function AuthScreen({ onLogin }) {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Other Mails — free-form mails the user writes and files into their own  */
+/* categories. Completely separate from the Alliance Duel generator.       */
+/* ---------------------------------------------------------------------- */
+
+function MailsSection({ mails, updateMails, saveNow, saveState }) {
+  const [filter, setFilter] = useState("all");       // "all" | "none" | category id
+  const [openId, setOpenId] = useState(null);        // mail currently open in the editor
+  const [query, setQuery] = useState("");
+  const [manageCats, setManageCats] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
+  const [editorNewCat, setEditorNewCat] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const bodyRef = useRef(null);
+
+  const cats = mails.categories;
+  const items = mails.items;
+  const hasCat = (id) => cats.some(c => c.id === id);
+  const activeFilter = (filter === "all" || filter === "none" || hasCat(filter)) ? filter : "all";
+  const inFilter = (m, f) => f === "all" ? true : f === "none" ? !hasCat(m.categoryId) : m.categoryId === f;
+  const countFor = (f) => items.filter(m => inFilter(m, f)).length;
+  const catLabel = (m) => { const c = cats.find(x => x.id === m.categoryId); return c ? c.name : "Uncategorised"; };
+
+  /* ---- categories ---- */
+  const addCategory = (rawName) => {
+    const name = (rawName || "").trim();
+    if (!name) return null;
+    const existing = cats.find(c => c.name.trim().toLowerCase() === name.toLowerCase());
+    if (existing) return existing.id;
+    const id = uid();
+    updateMails(m => ({ ...m, categories: [...m.categories, { id, name }] }));
+    return id;
+  };
+  const renameCategory = (id, name) =>
+    updateMails(m => ({ ...m, categories: m.categories.map(c => c.id === id ? { ...c, name } : c) }));
+  const deleteCategory = (id) => {
+    const n = items.filter(m => m.categoryId === id).length;
+    const name = (cats.find(c => c.id === id) || {}).name || "this category";
+    const msg = n
+      ? `Delete the category "${name}"? Its ${n} mail${n === 1 ? "" : "s"} will be kept and moved to Uncategorised.`
+      : `Delete the category "${name}"?`;
+    if (!window.confirm(msg)) return;
+    updateMails(m => ({
+      categories: m.categories.filter(c => c.id !== id),
+      items: m.items.map(x => x.categoryId === id ? { ...x, categoryId: null } : x),
+    }));
+    if (filter === id) setFilter("all");
+  };
+
+  /* ---- mails ---- */
+  const open = items.find(m => m.id === openId) || null;
+  const patchOpen = (p) =>
+    updateMails(m => ({ ...m, items: m.items.map(x => x.id === openId ? { ...x, ...p, updatedAt: Date.now() } : x) }));
+
+  const newMail = () => {
+    const id = uid();
+    const categoryId = hasCat(activeFilter) ? activeFilter : null;
+    updateMails(m => ({ ...m, items: [...m.items, { id, title: "", body: "", categoryId, updatedAt: Date.now() }] }));
+    setOpenId(id);
+  };
+  const closeEditor = () => {
+    // a mail that was opened but left completely blank isn't worth keeping
+    if (open && !open.title.trim() && !open.body.trim()) {
+      const id = open.id;
+      updateMails(m => ({ ...m, items: m.items.filter(x => x.id !== id) }));
+    }
+    setOpenId(null);
+    setCopied(false); setCopyFailed(false);
+    saveNow();
+  };
+  const duplicateMail = () => {
+    const id = uid();
+    const src = open;
+    updateMails(m => ({
+      ...m,
+      items: [...m.items, { ...src, id, title: (src.title.trim() || "Untitled mail") + " (copy)", updatedAt: Date.now() }],
+    }));
+    setOpenId(id);
+  };
+  const deleteMail = () => {
+    if (!window.confirm("Delete this mail? This can't be undone.")) return;
+    const id = open.id;
+    updateMails(m => ({ ...m, items: m.items.filter(x => x.id !== id) }));
+    setOpenId(null);
+  };
+  const handleCopy = async () => {
+    const r = await copyTextToClipboard(open.body, bodyRef);
+    if (r === "copied") {
+      setCopied(true); setCopyFailed(false);
+      setTimeout(() => setCopied(false), 1500);
+    } else {
+      setCopyFailed(true);
+      setTimeout(() => setCopyFailed(false), 4000);
+    }
+  };
+
+  const btnBase = "flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1.5 rounded border";
+  const btnGold = `${btnBase} border-[#8a7a4a] text-[#d4a017]`;
+
+  /* ---------------- editor view ---------------- */
+  if (open) {
+    const n = charCount(open.body);
+    const over = n > MAIL_CHAR_LIMIT;
+    const near = n > MAIL_CHAR_LIMIT * 0.9;
+    const doAddFromEditor = () => {
+      const id = addCategory(editorNewCat);
+      if (id) { patchOpen({ categoryId: id }); setEditorNewCat(""); }
+    };
+    return (
+      <div className="max-w-2xl mx-auto p-3 sm:p-5">
+        <div className="rounded-lg overflow-hidden shadow-xl border border-[#8a7a4a]/50">
+          <div className="bg-gradient-to-b from-[#2b2820] to-[#171510] px-4 py-3 flex items-center justify-between gap-2 flex-wrap">
+            <button onClick={closeEditor} className={btnGold}><ArrowLeft size={12}/> All Mails</button>
+            <div className="flex gap-2 flex-wrap justify-end">
+              <button onClick={saveNow} className={btnGold}>
+                {saveState === "saving" ? <Loader2 size={12} className="animate-spin"/> : saveState === "saved" ? <Check size={12}/> : <Save size={12}/>}
+                {saveState === "saved" ? "Saved" : "Save"}
+              </button>
+              <button onClick={handleCopy} className={btnGold}>
+                {copied ? <Check size={12}/> : <Copy size={12}/>} {copied ? "Copied" : "Copy"}
+              </button>
+              <button onClick={duplicateMail} className={btnGold}><Copy size={12}/> Duplicate</button>
+              <button onClick={deleteMail} className={`${btnBase} border-[#4a4438] text-[#c0392b]`}><Trash2 size={12}/> Delete</button>
+            </div>
+          </div>
+
+          {copyFailed && (
+            <div className="bg-[#2a1210] border-b border-[#c0392b]/40 px-4 py-2 text-[11px] text-[#e8a89a] flex items-center gap-1.5">
+              <AlertCircle size={12} className="shrink-0"/>
+              Couldn't auto-copy — I've selected the text below. Use your keyboard's Copy option.
+            </div>
+          )}
+
+          <div className="bg-gradient-to-b from-[#232019] to-[#14120d] px-4 py-4 space-y-3 text-[#d8d0bc]">
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Title</label>
+              <input
+                value={open.title}
+                onChange={e => patchOpen({ title: e.target.value })} onBlur={saveNow}
+                placeholder="e.g. Welcome mail for new recruits"
+                className="w-full bg-white/8 border border-[#4a4438] rounded px-2.5 py-2 text-[14px] font-bold text-[#f2c94a] focus:outline-none focus:border-[#8a7a4a]"
+              />
+            </div>
+
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Category</label>
+              <select
+                value={hasCat(open.categoryId) ? open.categoryId : ""}
+                onChange={e => patchOpen({ categoryId: e.target.value || null })} onBlur={saveNow}
+                className="w-full bg-[#0a0906] border border-[#4a4438] rounded px-2.5 py-2 text-[13px] text-[#d8d0bc] focus:outline-none focus:border-[#8a7a4a]"
+              >
+                <option value="">Uncategorised</option>
+                {cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <div className="flex gap-2 mt-2">
+                <input
+                  value={editorNewCat}
+                  onChange={e => setEditorNewCat(e.target.value)}
+                  onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); doAddFromEditor(); } }}
+                  placeholder="…or create a new category"
+                  aria-label="New category name"
+                  className="flex-1 min-w-0 bg-white/8 border border-[#4a4438] rounded px-2.5 py-1.5 text-[12px] focus:outline-none focus:border-[#8a7a4a]"
+                />
+                <button onClick={doAddFromEditor} className={btnGold}><FolderPlus size={12}/> Add</button>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Mail text</label>
+              <textarea
+                ref={bodyRef}
+                value={open.body}
+                onChange={e => patchOpen({ body: e.target.value })} onBlur={saveNow}
+                rows={14}
+                placeholder="Write your mail here…"
+                className="w-full bg-white/8 border border-[#4a4438] rounded px-2.5 py-2 text-[13px] leading-relaxed focus:outline-none focus:border-[#8a7a4a]"
+              />
+              <p className={`text-[11px] font-mono mt-1 ${over ? "text-[#e8574a] font-bold" : near ? "text-[#e3b923]" : "text-[#8f8975]"}`}>
+                {n} / {MAIL_CHAR_LIMIT} characters{over ? ` — ${n - MAIL_CHAR_LIMIT} over the in-game limit` : ""}
+              </p>
+            </div>
+          </div>
+        </div>
+        <p className="text-center text-[10px] text-[#d8d0bc] mt-4">Everything you type is saved to your login automatically.</p>
+      </div>
+    );
+  }
+
+  /* ---------------- list view ---------------- */
+  const q = query.trim().toLowerCase();
+  const visible = items
+    .filter(m => inFilter(m, activeFilter))
+    .filter(m => !q || `${m.title} ${m.body}`.toLowerCase().includes(q))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  const chip = (id, label) => (
+    <button
+      key={id}
+      onClick={() => setFilter(id)}
+      className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-bold tracking-wide border ${
+        activeFilter === id
+          ? "bg-[#2b2820] border-[#e3b923] text-[#f2c94a]"
+          : "border-[#8a7a4a]/40 text-[#7a7568] hover:text-[#d4a017]"
+      }`}
+    >
+      {label} <span className="opacity-70">{countFor(id)}</span>
+    </button>
+  );
+
+  const doAddCategory = () => {
+    const id = addCategory(newCatName);
+    if (id) { setNewCatName(""); setFilter(id); }
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto p-3 sm:p-5 space-y-3">
+      <div className="flex gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#7a7568]" />
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Search your mails…"
+            aria-label="Search mails"
+            className="w-full bg-[#17140f] border border-[#8a7a4a]/40 rounded pl-8 pr-2.5 py-2 text-[13px] text-[#d8d0bc] focus:outline-none focus:border-[#8a7a4a]"
+          />
+        </div>
+        <button onClick={newMail} className="shrink-0 flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide px-3 py-2 rounded bg-[#e3b923] text-[#171510]">
+          <Plus size={13}/> New Mail
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        {chip("all", "All")}
+        {(countFor("none") > 0 || cats.length > 0) && chip("none", "Uncategorised")}
+        {cats.map(c => chip(c.id, c.name || "Untitled category"))}
+        <button
+          onClick={() => setManageCats(v => !v)}
+          className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-bold tracking-wide border ${manageCats ? "bg-[#e3b923] border-[#e3b923] text-[#171510]" : "border-[#8a7a4a] text-[#d4a017]"}`}
+        >
+          <FolderPlus size={11}/> Categories
+        </button>
+      </div>
+
+      {manageCats && (
+        <div className="bg-[#17140f] border border-[#8a7a4a]/40 rounded-lg p-3 space-y-2">
+          <p className="text-[10px] uppercase tracking-widest text-[#7a7568]">Your categories</p>
+          {cats.length === 0 && <p className="text-[12px] text-[#8f8975]">No categories yet — add your first one below (e.g. "Recruitment", "Rules", "Events").</p>}
+          {cats.map(c => (
+            <div key={c.id} className="flex gap-2 items-center">
+              <input
+                value={c.name}
+                aria-label="Category name"
+                onChange={e => renameCategory(c.id, e.target.value)}
+                onBlur={() => { if (!c.name.trim()) renameCategory(c.id, "Untitled category"); saveNow(); }}
+                className="flex-1 min-w-0 bg-white/8 border border-[#4a4438] rounded px-2.5 py-1.5 text-[13px] text-[#d8d0bc] focus:outline-none focus:border-[#8a7a4a]"
+              />
+              <span className="text-[10px] text-[#7a7568] w-16 text-right shrink-0">{countFor(c.id)} mail{countFor(c.id) === 1 ? "" : "s"}</span>
+              <button onClick={() => deleteCategory(c.id)} aria-label="Delete category" className="w-8 h-8 shrink-0 flex items-center justify-center rounded border border-[#4a4438] text-[#c0392b]"><Trash2 size={12}/></button>
+            </div>
+          ))}
+          <div className="flex gap-2 pt-1">
+            <input
+              value={newCatName}
+              onChange={e => setNewCatName(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); doAddCategory(); } }}
+              placeholder="New category name"
+              aria-label="New category name"
+              className="flex-1 min-w-0 bg-white/8 border border-[#4a4438] rounded px-2.5 py-1.5 text-[13px] focus:outline-none focus:border-[#8a7a4a]"
+            />
+            <button onClick={doAddCategory} className={btnGold}><Plus size={12}/> Add</button>
+          </div>
+        </div>
+      )}
+
+      {visible.length === 0 ? (
+        <div className="bg-[#17140f] border border-dashed border-[#8a7a4a]/40 rounded-lg p-6 text-center text-[13px] text-[#8f8975]">
+          {items.length === 0
+            ? "No mails yet. Tap New Mail to write your first one — it's saved to your login."
+            : q ? "No mails match your search." : "No mails in this category yet."}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {visible.map(m => (
+            <button
+              key={m.id}
+              onClick={() => setOpenId(m.id)}
+              className="w-full text-left bg-[#17140f] border border-[#8a7a4a]/40 rounded-lg p-3 hover:border-[#e3b923]/60"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-bold text-[14px] text-[#f2c94a] truncate">{m.title.trim() || "Untitled mail"}</span>
+                <span className="shrink-0 text-[10px] font-mono text-[#7a7568]">{charCount(m.body)} chars</span>
+              </div>
+              <div className="mt-0.5 text-[10px] uppercase tracking-widest text-[#8a4a1e]">
+                {catLabel(m)}{m.updatedAt ? ` · ${new Date(m.updatedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}
+              </div>
+              {m.body.trim() && (
+                <p className="mt-1.5 text-[12px] leading-relaxed text-[#a39b86] overflow-hidden" style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>
+                  {m.body.trim().slice(0, 200)}
+                </p>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
 /* Main app                                                                */
 /* ---------------------------------------------------------------------- */
 
@@ -720,6 +1040,7 @@ function App({ docId, username, initialDoc, onLogout }) {
   const [editMode, setEditMode] = useState(false);
   const [showGlobal, setShowGlobal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [view, setView] = useState("duel");   // "duel" | "mails"
   const [copied, setCopied] = useState(false);
   const [saveState, setSaveState] = useState("idle");
   const saveTimer = useRef(null);
@@ -788,6 +1109,9 @@ function App({ docId, username, initialDoc, onLogout }) {
   }, []);
   const setGlobal = useCallback((patch) => {
     setState(s => ({ ...s, global: { ...s.global, ...patch } }));
+  }, []);
+  const updateMails = useCallback((fn) => {
+    setState(s => ({ ...s, mails: fn(s.mails) }));
   }, []);
   const setLabel = useCallback((key, val) => {
     setState(s => ({ ...s, labels: { ...s.labels, [key]: val } }));
@@ -1047,6 +1371,25 @@ function App({ docId, username, initialDoc, onLogout }) {
         </div>
       )}
 
+      {/* Section switch: the Alliance Duel generator vs. your own saved mails */}
+      <div className="bg-[#0f0d09] border-b border-[#8a7a4a]/40 px-2 py-2 flex gap-1.5">
+        {[["duel", "⚔ Alliance Duel"], ["mails", "✉ Other Mails"]].map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setView(id)}
+            className={`flex-1 px-3 py-2 rounded text-[11px] font-black tracking-widest uppercase border transition-colors ${
+              view === id
+                ? "bg-[#e3b923] border-[#e3b923] text-[#171510]"
+                : "border-[#8a7a4a]/40 text-[#7a7568] hover:text-[#d4a017] hover:border-[#8a7a4a]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === "duel" ? (
+      <>
       {/* Day tabs */}
       <div className="bg-[#17140f] px-2 py-2 flex gap-1.5 overflow-x-auto border-b border-[#8a7a4a]/40">
         {DAY_META.map(d => (
@@ -1485,6 +1828,9 @@ function App({ docId, username, initialDoc, onLogout }) {
             rows={14}
             className="w-full whitespace-pre-wrap text-[12px] leading-relaxed bg-[#0a0906] border border-[#8a7a4a]/40 rounded p-3 max-h-80 overflow-y-auto font-mono text-[#e3b923] resize-none focus:outline-none focus:border-[#e3b923]"
           />
+          <p className={`text-[11px] font-mono mt-1.5 ${charCount(mailText) > MAIL_CHAR_LIMIT ? "text-[#e8574a] font-bold" : charCount(mailText) > MAIL_CHAR_LIMIT * 0.9 ? "text-[#e3b923]" : "text-[#8f8975]"}`}>
+            {charCount(mailText)} / {MAIL_CHAR_LIMIT} characters{charCount(mailText) > MAIL_CHAR_LIMIT ? ` — ${charCount(mailText) - MAIL_CHAR_LIMIT} over the in-game limit` : ""}
+          </p>
           <p className="text-[10px] text-[#746d5c] mt-1.5">Tip: tap the box above to select all the text if the Copy button doesn't work on your device.</p>
         </div>
 
@@ -1492,6 +1838,10 @@ function App({ docId, username, initialDoc, onLogout }) {
           Tap Save any time you make an edit — it's stored under your login, so it'll be here next time you sign in from any device.
         </p>
       </div>
+      </>
+      ) : (
+        <MailsSection mails={state.mails} updateMails={updateMails} saveNow={saveNow} saveState={saveState} />
+      )}
     </div>
   );
 }
