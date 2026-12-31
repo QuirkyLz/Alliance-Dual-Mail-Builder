@@ -178,6 +178,558 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 // The in-game mail limit, and a character counter (counts emoji as one character).
 const MAIL_CHAR_LIMIT = 3000;
 const charCount = (str) => Array.from(str || "").length;
+
+/* ---------------------------------------------------------------------- */
+/* Guide Mails — ready-written mailers (each kept under the 3,000-char      */
+/* in-game limit). Tokens: {{HH:MM}} = a time shown in the leader's own     */
+/* time zone (uses the Time Offset setting); {{SIGNATURE}} = the sign-off.  */
+/* ---------------------------------------------------------------------- */
+
+const GUIDE_SECTIONS = [
+  {
+    id: "svs",
+    emoji: "⚔️",
+    title: "SvS — State vs State",
+    blurb: "A main briefing to send 1–2 days before SvS starts, plus reminder mails for the rest of the week.",
+    mails: [
+      {
+        id: "svs-main",
+        when: "Main briefing · 1–2 days before SvS",
+        title: "SvS Main Briefing — How We Win State vs State",
+        body: `⚔️ SvS BRIEFING — HOW WE WIN STATE VS STATE ⚔️
+
+SvS is a whole-state team effort. Sunday to Friday is the PREP PHASE: every point earned adds to our state's score. The higher-scoring state becomes the INVADER and attacks the enemy Capital on Saturday. The lower score defends. Every one of us counts!
+
+🏆 WHERE STATE POINTS COME FROM (base values, higher tiers pay more)
+• Alliance Duel: 1st place daily = 6,000 · winning the duel = 30,000
+• Arena Champion: 20,000
+• Fury Lord: top 200 damage adds up to 30,000
+• Full Preparedness Champion: 500+
+• Plundering an ENEMY state truck: 100 each
+(Check the event rules in-game for exact numbers)
+
+✅ YOUR DAILY JOB
+1) Do the day's Alliance Duel task and chase MVP. Every point helps us finish 1st
+2) Full Preparedness: spend inside the double-dip windows ({{08:00}} and {{20:00}}) and aim to top your bracket
+3) Fury Lord: all 4 attacks with your strongest squad
+4) Arena: all 5 attempts, ideally 10–15 min before reset
+
+🚚 TRUCKS
+• Plunder ENEMY state trucks only. Tick "hide trucks of this state" so you never hit our own
+• Send YOUR trucks ONE AT A TIME with your strongest heroes and best gear. Can't babysit? Send truck 1 with your best squad, then move that gear to squad 2 before sending truck 2
+• Only send purple or orange trucks
+
+📋 BOUNTY MISSIONS
+Use your 5 Plunder Others on ENEMY state bounties. Check the level 6 cities around the capital for orange missions. Best window: 4–5 hours after reset. Do your 5 Help Ally missions too.
+
+🎁 PERSONAL BOXES
+9 reward boxes, based on YOUR points only, win or lose. The top boxes need around 2.25M personal points (check your in-game list). Never skip prep, even if the score looks lopsided!
+
+📅 SATURDAY: CAPITAL CLASH
+Orders to follow. Stock heals and teleports, max your troops and have a shield ready!
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "svs-start",
+        when: "Reminder · first day of SvS (Sunday)",
+        title: "SvS Reminder — Prep Phase Kick-Off",
+        body: `🚨 SvS PREP PHASE HAS BEGUN 🚨
+
+From now until Friday, every point we score decides who INVADES on Saturday. Let's make it us!
+
+✅ TODAY'S CHECKLIST
+• Daily tasks done
+• Fury Lord: all 4 attacks with your strongest squad
+• Arena: all 5 attempts
+• Trucks: send yours one at a time with your best heroes and gear, and plunder ENEMY trucks only
+• Bounty Missions: 5 Help Ally + 5 Plunder Others on the enemy state, orange first
+
+⏳ DON'T SPEND YET
+Alliance Duel starts tomorrow with Vehicle Modification. Hold your Golden Wrenches, blueprints, radar events and speed-ups for their matching days. Spending early wastes points!
+
+🛑 REMINDER
+Never plunder our own state's trucks or bounties. It weakens all of us. Tick "hide trucks of this state" on the Intercity Trade screen.
+
+Missed the main briefing? Ask any leader and we'll help!
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "svs-mid",
+        when: "Reminder · midweek (Wednesday)",
+        title: "SvS Midweek Reminder — Keep The Points Coming",
+        body: `📣 SvS MIDWEEK CHECK-IN 📣
+
+We're halfway through the Prep Phase and every point still counts toward Saturday's invasion rights.
+
+🔬 TODAY IS SCIENCE DAY (Alliance Duel Day 3), the biggest scoring day of the week!
+• Finish a big research and spend research speed-ups and badges inside a Full Preparedness window ({{08:00}}–{{12:00}} or {{20:00}}–{{00:00}}) to score in both events
+• Trucks: orange only today. Refresh until orange, then dispatch
+• Save your Alliance Recognition badge nodes for today
+
+🚚 TRUCK & BOUNTY REMINDER
+• Plunder ENEMY state trucks only (100 pts each toward SvS)
+• Send your own trucks one at a time with your strongest escort
+• Use all 5 Plunder Others on enemy orange bounties
+
+🏆 STRONGEST PLAYERS
+Check your Arena rank and Fury Lord damage. The Arena champion and the top 200 Fury Lord damage dealers feed our state score.
+
+🎁 Keep climbing toward your 9 personal reward boxes. They depend on YOUR points only!
+
+Questions? Leadership is here to help, just ask!
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "svs-final",
+        when: "Reminder · last prep day (Friday)",
+        title: "SvS Final Push — Last Chance For Prep Points",
+        body: `🔥 SvS FINAL PUSH — LAST DAY OF PREP 🔥
+
+Prep ends at the end of today (server time). The higher state score becomes the INVADER, so every last point matters!
+
+✅ FINISH STRONG
+• Complete today's Alliance Duel tasks (Holistic Growth: troop training). Use saved training speed-ups inside a Full Preparedness window ({{08:00}}–{{12:00}} or {{20:00}}–{{00:00}})
+• Last truck sweep: plunder ENEMY trucks and send your own
+• Use every Plunder Others and Help Ally bounty attempt
+• Fury Lord: finish all 4 attacks
+• Arena: use all 5 attempts. Strong players push for the top spot before reset
+
+🛡️ GET READY FOR SATURDAY
+• Train and heal your troops. Capital Clash is a big fight
+• Stock healing items, teleports and resources
+• Know your role. Leadership will post orders
+• Set Engage Offline so your troops join rallies when you're away
+• Shield before you log off
+
+⚠️ DON'T FORGET
+Personal reward boxes depend only on YOUR points, win or lose. Keep pushing!
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "svs-saturday",
+        when: "Battle orders · Capital Clash day (Saturday)",
+        title: "Capital Clash Saturday — Battle Orders",
+        body: `⚔️ CAPITAL CLASH DAY — BATTLE ORDERS ⚔️
+
+The Prep Phase is over. If we won it, WE invade the enemy Capital. If not, we defend ours. Either way, today is big!
+
+🎯 THE GOAL
+Hold the Capital at 100%, or have the higher progress when time runs out. Personal points come from kills and your own troop losses INSIDE the Capital and Turret areas.
+
+👥 ROLES
+• Capital team: our strongest players. Hold the objective, cycle out damaged troops and refill after a recapture. Stay on the Capital, don't chase points!
+• Support team: reinforce allies and pressure enemy HQs
+• Everyone else: take your assigned job and don't go solo
+
+💥 WHAT SCORES (reported values)
+• Knocking out an enemy HQ in the Capital area: about 50,000
+• Even TvT fights: 30,000–60,000
+• Reinforcing allies: 20,000–50,000
+• Elite Capital rallies: 100,000+ (reported values, check in-game)
+
+🧰 BEFORE YOU FIGHT
+• Teleport in early. Spots fill fast
+• Place your HQ where leadership says
+• Stock heals, teleports and resources, and max your troops
+• Heal in batches and keep your hospital from overflowing
+• Scout kill counts, not just power
+• Counters: Wings of Dawn beats Blood Rose, Blood Rose beats Guard of Order, Guard of Order beats Wings of Dawn
+
+🛡️ ENEMY BUSTER RULE
+Fight, then shield. Never leave your HQ unshielded when you log off!
+
+Pace yourself, it's a long day. Let's win it!
+
+{{SIGNATURE}}`,
+      },
+    ],
+  },
+
+  {
+    id: "fp",
+    emoji: "🏅",
+    title: "Full Preparedness",
+    blurb: "How the 4-hour rotation works and how to top your bracket.",
+    mails: [
+      {
+        id: "fp-guide",
+        when: "Guide · send any time",
+        title: "Full Preparedness — How It Works & How To Win",
+        body: `🏅 FULL PREPAREDNESS — HOW TO WIN 🏅
+
+Full Preparedness (FP) is in the Event Center every day. You're matched against players with a similar shelter level, so you're racing people your own size. Top your bracket and you're FP Champion, which also earns state points in SvS!
+
+⏰ THE THEME CHANGES EVERY 4 HOURS
+Six blocks a day, starting at {{00:00}}, {{04:00}}, {{08:00}}, {{12:00}}, {{16:00}} and {{20:00}}. Each block has one theme: Shelter Upgrade, Age of Science, Mod Vehicle Boost, Hero Progression or Army Expansion. Check the current theme BEFORE you spend!
+
+🎁 3 REWARD BOXES PER BLOCK
+Boxes reset every block, so you can clear all three again in the next one. They need roughly 15K / 50K / 150K points (check in-game) and give Preparedness Medals, skill books, speed-ups and resource chests. Clear every chest, every day.
+
+💰 THE DOUBLE-DIP (our biggest trick)
+Monday to Friday, the {{08:00}}–{{12:00}} and {{20:00}}–{{00:00}} blocks match that day's Alliance Duel theme. Spend inside them and the SAME items score for both events, plus the box!
+
+🧠 TIPS
+• Hoard speed-ups, wrenches and materials all week. Don't burn them at random
+• Time a long upgrade or research to finish inside the matching block
+• Mod Vehicle: a Golden Wrench is worth about 3,050 pts vs 20 for a blueprint. Never turn wrenches into blueprints!
+• Speed-ups score about 10 pts per minute (check in-game)
+• Field kills: Frostbane is worth double a Snow Leopard
+• Saturday and Sunday have no double-dip. Just clear the boxes
+
+Not sure what to save? Ask leadership!
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "fp-cheat",
+        when: "Cheat sheet · start of the week",
+        title: "Full Preparedness — Day-By-Day Spending Cheat Sheet",
+        body: `📅 FULL PREPAREDNESS CHEAT SHEET 📅
+
+Spend inside the {{08:00}}–{{12:00}} or {{20:00}}–{{00:00}} block on the matching day and every item scores TWICE (Alliance Duel + Full Preparedness).
+
+🚗 MONDAY — Mod Vehicle
+Golden Wrenches, Modification Blueprints, Component Boxes and Chip Chests. Kill Frostbane and Snow Leopards. Cash in saved radar events too.
+
+🏢 TUESDAY — Shelter Upgrade
+Finish big buildings and spend saved construction speed-ups. Use refresh tickets on orange Bounty Missions and refugee tickets.
+
+🔬 WEDNESDAY — Age of Science
+Complete a big research and spend research speed-ups and badges. Orange trucks only.
+
+🎖️ THURSDAY — Hero Progression
+Hero recruitment tickets, fragments, skill books, Power Cores and Hero EXP. Check which items score in your current block.
+
+📈 FRIDAY — Army Expansion
+Train troops with saved training speed-ups. Lower-level troops give the best points per speed-up. Radar events are good today too.
+
+🥊 SATURDAY / ☀️ SUNDAY
+No double-dip. Clear your boxes and restock.
+
+⚠️ GOLDEN RULES
+• Check the current theme before you spend
+• Never spend Golden Wrenches on blueprints
+• Don't waste speed-ups outside their day
+• Ask leadership if you're unsure!
+
+{{SIGNATURE}}`,
+      },
+    ],
+  },
+
+  {
+    id: "formations",
+    emoji: "🛡️",
+    title: "Troop Formations",
+    blurb: "Hero placement, faction bonuses, counters and the buffs that stack.",
+    mails: [
+      {
+        id: "form-101",
+        when: "Guide · before SvS or Enemy Buster",
+        title: "Formations 101 — Building Your Strongest Squad",
+        body: `🛡️ FORMATIONS 101 — BUILD YOUR STRONGEST SQUAD 🛡️
+
+The best formation isn't your five highest-power heroes. It's the five that work TOGETHER.
+
+📐 THE LAYOUT
+5 heroes: 2 in the front row, 3 in the back row. Defenders (tanks) go in FRONT, attackers (DPS) go in the BACK. An attacker in front or a defender in back weakens the whole squad.
+
+🌹 ONE FACTION = BONUS POWER
+• Each same-faction hero: +5% troop ATK and DEF
+• All 5 from one faction: +10% troop capacity as well
+• 4 + 1 off-faction gets neither the full bonus nor the capacity
+• Resistance pairs give +7.5% damage resistance, but only when BOTH are in the same squad: Bella + Licia (Blood Rose), Alma + Liliana (Wings of Dawn)
+
+📋 RECOMMENDED LINE-UPS (Season 4 meta, check with leadership if the season changes)
+🌹 Blood Rose
+Front: Bella, Katrina · Back: Selena, Licia, Yu Chan
+🔵 Wings of Dawn
+Front: Laura, Alma · Back: Scarlett, Liliana, Queenie
+🟠 Guard of Order
+Build around Rider troops with defenders like Mia and Harleyna in front
+
+🪖 GEAR
+Armor first for front-row defenders, weapons first for back-row attackers. Put your best gear into ONE main squad before spreading it.
+
+💡 SMART INVESTING
+• Focus on one main formation, not the whole roster
+• Skills that apply "regardless of deployment" work account-wide. Max those first
+• No five-of-a-faction yet? A 3+2 mix works until you get there
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "form-troops",
+        when: "Guide · before any big PvP day",
+        title: "Troops, Counters & Buffs — Win The Fight Before It Starts",
+        body: `⚔️ TROOPS, COUNTERS & BUFFS ⚔️
+
+🪖 THREE TROOP TYPES, THREE FACTIONS
+• Assaulters = Blood Rose
+• Shooters = Wings of Dawn
+• Riders = Guard of Order
+Every hero and every troop in one squad should match. A Blood Rose hero leading Shooters gives no Assaulter bonus!
+
+🔄 THE COUNTER TRIANGLE
+Wings of Dawn beats Blood Rose · Blood Rose beats Guard of Order · Guard of Order beats Wings of Dawn.
+Scout first. If your server is full of Blood Rose, Wings of Dawn gives you the edge.
+
+📈 BUFFS THAT ADD UP
+• Upgrade your main troop camp first and push to T9+. Don't split resources across all three
+• Start Unit Special Training once T9 is your active tier
+• Research Elite Troops, Allied Troops and Military Strategies. Troop HP gives the best return
+• Modified Vehicles add direct buffs to your whole formation
+• Hall of Honor, gear and hero stars stack on top
+
+🏥 KEEP YOUR TROOPS ALIVE
+• Wounded troops beyond your hospital capacity die for good
+• Research Peace Shield then Urgent Rescue (prevents an extra 20% troop death)
+• Retrain right after every kill event. Losses are expected
+
+⚡ WAR FRENZY TRICK
+Send one troop to attack any HQ, then recall it. You get about +5% troop attack for roughly 10 minutes. Use it before Fury Lord, Arena or the Tyrant.
+
+🔍 SCOUT SMART
+Check kill counts, not just power, and don't hit players you can't beat.
+
+{{SIGNATURE}}`,
+      },
+    ],
+  },
+
+  {
+    id: "build",
+    emoji: "🏗️",
+    title: "Buildings & Technology",
+    blurb: "What to upgrade and research first for the best long-term results.",
+    mails: [
+      {
+        id: "build-priority",
+        when: "Guide · new and growing members",
+        title: "Building Priorities — What To Upgrade First",
+        body: `🏗️ BUILDING PRIORITIES — WHAT TO UPGRADE FIRST 🏗️
+
+Everything depends on your HQ, so build with a plan instead of upgrading at random.
+
+1️⃣ HEADQUARTERS (always)
+Your HQ level caps every other building and your hero level cap. Keep it upgrading whenever you can.
+
+2️⃣ HQ-REQUIRED BUILDINGS
+Laboratory, Assaulter / Shooter / Rider Camps, Alliance Center and City Walls (needed up to HQ 31). Upgrade only as far as the next HQ level asks. Laboratory level 30 unlocks T10 troops. Your main troop camp comes first.
+
+3️⃣ THE EARLY EXTRA WORTH BUILDING
+Villa: construction speed. Stopping around level 25 is the common advice.
+
+4️⃣ SUPPORT BUILDINGS
+Bookstore (research speed), Restaurant (training speed), Military Center (troop capacity) and Hospitals. Wounded troops beyond hospital capacity die for good.
+
+5️⃣ MID-GAME COMBAT
+Formation slots 1 and 2, Hall of Honor and Rally Square (more damage in rallies).
+
+🙅 LOW PRIORITY
+Farmhouses, lumber yards, warehouses, wind turbines, residences and steel plants give poor returns for their cost. Keep them to what the HQ needs and loot or gather instead. Radar only needs to reach 17.
+
+⏰ TIMING TIPS
+• Queue long upgrades before bed and short ones while you're online
+• Start a long build so it finishes on Alliance Duel Day 2 (Shelter Upgrade), or leave a finished build uncollected until reset
+• Save construction speed-ups for HQ-path buildings and Day 2
+• A second builder and a second lab are worth it
+
+Always check the in-game requirements. They have the final word!
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "tech-priority",
+        when: "Guide · send with the building priorities",
+        title: "Technology Tree — What To Research First",
+        body: `🔬 TECH TREE — WHAT TO RESEARCH FIRST 🔬
+
+Never let your Laboratory sit idle. Do the cheap research first, then spend badges on purpose.
+
+🥇 BADGE-FREE FIRST (resources and time only)
+1) Shelter Building: up to +30% construction speed. Max it first
+2) HQ Management, then Rapid Growth: faster upgrades
+3) Elite Troops: with one lab, do this before Allied Troops
+4) Allied Troops: run it alongside if you have a second lab
+
+🏅 YOUR FIRST BADGES GO INTO
+Alliance Recognition: stat boosts, extra Alliance Duel points and chests. Aim for the milestone nodes (Premium Rewards, Event Expert, Super Rewards) before the deep late nodes. Finish expensive nodes on Alliance Duel DAY 3 (Science) so you score Duel points too!
+
+⚔️ THEN, FOR PVP
+• Hero Training: stop at the Cockpit node
+• Military Strategies: favour your main troop type and Troop HP. It includes the Destruction Value nodes for State Ruler, so finish before the event
+• Peace Shield → Urgent Rescue: cheap and saves troops
+• Fully Armed Alliance: more hospital capacity, and it unlocks Annihilation
+
+🛠️ LAB TIPS
+• Two labs? Lab 1 runs badge-free research non-stop, Lab 2 does badge research timed for events
+• Research completions score in Full Preparedness, so finish nodes inside a {{08:00}} or {{20:00}} window when using speed-ups
+• Ask for alliance help before using speed-ups
+
+🏁 LATE GAME
+Field Research (about 594K badges) and Unit Special Training for T10 (needs Laboratory level 30, about 1.4M badges). Costs are reported figures, check in-game.
+
+{{SIGNATURE}}`,
+      },
+    ],
+  },
+
+  {
+    id: "misc",
+    emoji: "💡",
+    title: "Tips & Tricks",
+    blurb: "Daily habits, trucks, bounties, shields, heroes and gear, plus a new-recruit quick-start.",
+    mails: [
+      {
+        id: "misc-daily",
+        when: "Reference · weekly or for new members",
+        title: "Daily Checklist — Don't Leave Free Rewards Behind",
+        body: `✅ DAILY CHECKLIST — DON'T LEAVE FREE REWARDS BEHIND ✅
+
+1) Daily tasks
+2) Boomers: launch 5 of your own and join 25 assists (turn on auto-join)
+3) Fury Lord: attack 4 times for all rewards
+4) Bounty Missions, plus 5 Help Ally and 5 Plunder Others
+5) Trucks: send yours and plunder other states' trucks (best 2 formations, 2 waves)
+6) Arena: 5 attempts, 10–15 minutes before reset
+7) Mine Melee
+8) Farm Alliance Food and Wood
+9) Donate to Alliance Tech on login and logout
+10) Help your teammates' builds and research
+11) Clear every Full Preparedness chest
+12) Read Notices and answer Polls. Event details appear there
+
+📆 WEEKLY
+• Zombie Siege (Mondays): get all your troops home before it starts and note that shields don't work then
+• The Tyrant runs 3 times a week. Set it to Engage Offline if you can't attend
+• Give at least 10 roses to different players each week for diamonds and universal orange fragments
+• Redeem new gift codes early
+
+🔁 KEEP QUEUES RUNNING
+Research, training and construction should never sit idle. Queue long jobs before you log off.
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "misc-trucks",
+        when: "Reference · before SvS or as a standing guide",
+        title: "Trucks & Bounty Missions — Free Loot Guide",
+        body: `🚚 TRUCKS & BOUNTY MISSIONS — FREE LOOT 🚚
+
+🚚 TRUCKS
+• Only send purple or orange trucks. An orange roll costs about 100 diamonds, while the same hero fragment costs about 1,000 in the VIP shop
+• Send ONE truck at a time with your strongest heroes and best gear. Can't? Send truck 1 with your best squad, then move that gear to squad 2 before sending truck 2
+• Plunder OTHER states' trucks only. Tick "hide trucks of this state". Hitting our own state weakens us all
+• Use your best 2 formations, in 2 waves
+• Bank your last 2–4 trucks of the day in storage and claim them when needed
+• Alliance Duel Day 3: orange trucks only. Refresh until orange, then dispatch
+
+📋 BOUNTY MISSIONS
+• Each day: 7–9 of your own, 5 Help Ally and 5 Plunder Others. The limit of 5 doesn't cover your own missions
+• Always aim for S-grade (orange). Star Missions are the best and can't be refreshed
+• Orange is only about 8% on a refresh, so use refresh tickets first. A 100-diamond refresh can be worth it until you have 5–6 oranges
+• Save refresh tickets for Alliance Duel Day 2 (Tuesday) when orange bounties score
+• To plunder, view enemy states with the map search (magnifying glass) and check the level 6 cities around the capital. Best window: 4–5 hours after reset
+• Orange bounties give skill books and forging stones
+• Each bounty queue runs 2 missions at once without using a marching queue
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "misc-shields",
+        when: "Reference · before Enemy Buster or SvS",
+        title: "Shields, Diamonds & Staying Safe",
+        body: `🛡️ SHIELDS, DIAMONDS & STAYING SAFE 🛡️
+
+🛡️ SHIELDS & SAFETY
+• Going offline for a while? Shield up. A 24-hour shield costs about 2,000 diamonds, so save diamonds for shields, not for skipping timers
+• Shields don't work during Zombie Siege, so don't spend diamonds then
+• Don't hoard huge resource piles (10M+ food or wood makes you a farming target) and don't collect resources you don't need yet
+• Don't claim Tyrant loot until you're ready to spend it
+• During Enemy Buster, scout first, fight, then shield
+• Keep a random teleport handy if your main formation is outside your HQ and an attack is coming
+
+💎 DIAMONDS & GOLD
+• Don't spend diamonds to skip short timers or buy low-priority items
+• Earn diamonds from events, gift codes and daily tasks. Spend them on shields and the VIP shop (golden wrenches first, then Lucky Discounter deals)
+• Never pay for speed-ups. Events hand them out often
+• If you spend real money, permanent upgrades (second builder, second lab, passes) last the longest
+
+⏱️ SPEED-UPS
+Hoard by type for their matching day: shelter on Day 2, research on Day 3, hero on Day 4, training on Day 5.
+
+Not sure how to stay safe? Ask leadership!
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "misc-heroes",
+        when: "Reference · heroes, gear and weekly freebies",
+        title: "Heroes & Gear — Invest Smart, Grab The Freebies",
+        body: `🦸 HEROES & GEAR — INVEST SMART 🦸
+
+🦸 HEROES
+• Don't upgrade every hero. Put EXP, fragments, skill books and gear into your main five and stop most others at 4 stars
+• Don't force a faction if it means dropping much stronger heroes
+• Orange fragments come from trucks, daily tasks, the VIP shop and hero battlefield resets
+• Use recruitment tickets only on Hero Initiative day (Day 4)
+
+🔧 GEAR
+• Tiers run green, blue, purple, orange, exclusive, mythic. Don't spend enhancement resources on purple
+• Day 4 order: rifles, boots, helmets, vests. A common rule of thumb: helmet 5 levels above vest, boots 5 above helmet, rifle 10+ above boots
+• Front-row heroes want armor first, back-row heroes want weapons first
+• Exclusive gear unlocks a hero's powerful third-skill bonus
+• The Arena shop is the most reliable free source of orange gear boxes
+
+🚙 VEHICLES
+Modified vehicles buff your whole formation. Save blueprints and Golden Wrenches for Day 1, ideally inside a Full Preparedness window.
+
+🌹 WEEKLY FREEBIES
+• Give 10+ roses to different players each week
+• Join every hero battlefield reset for golden wrenches, universal orange fragments and glory badges
+• Donate to Alliance Tech on every login and logout
+
+{{SIGNATURE}}`,
+      },
+      {
+        id: "misc-newbie",
+        when: "Welcome · new recruits",
+        title: "New Recruit Quick-Start — Welcome To The Alliance!",
+        body: `👋 WELCOME, NEW RECRUIT! QUICK-START GUIDE 👋
+
+We're glad you're here. Follow these steps and you'll grow fast.
+
+1) Finish the tutorial and follow the main quest line
+2) HQ first. Upgrade whatever your next HQ level needs
+3) Keep research, training and construction running. Queue long jobs before bed
+4) Build ONE main hero formation (one faction if you can) instead of spreading resources
+5) Join alliance events. That's where the best rewards are
+6) Help teammates with the helping-hands icon and donate to Alliance Tech
+7) Save your diamonds. Don't skip timers
+8) Read our daily Alliance Duel mails and save speed-ups and materials for the matching day
+9) Scout before you attack
+10) Keep your HQ shielded when you're offline
+
+🚫 COMMON MISTAKES
+• Upgrading too many heroes
+• Ignoring the HQ for random buildings
+• Letting queues sit idle
+• Waiting until you feel "powerful" to join alliance activities
+• Attacking without scouting
+
+Ask anyone in leadership for help. We're here for you!
+
+{{SIGNATURE}}`,
+      },
+    ],
+  },
+];
+
 const T = (name, points = "") => ({ id: uid(), name, points });
 const S = (text) => ({ id: uid(), text });
 
@@ -378,6 +930,7 @@ function defaultState() {
     days,
     peace: { rules: DEFAULT_PEACE },
     mails: { categories: [], items: [] },
+    guides: { edits: {} },
     champions: { weekLabel: "", duelTop: "", duelScore: "", contribTop: "", contribScore: "" },
   };
 }
@@ -407,6 +960,7 @@ function mergeWithDefaults(parsed) {
       categories: Array.isArray((parsed.mails || {}).categories) ? parsed.mails.categories : [],
       items: Array.isArray((parsed.mails || {}).items) ? parsed.mails.items : [],
     },
+    guides: { edits: ((parsed.guides || {}).edits && typeof parsed.guides.edits === "object") ? parsed.guides.edits : {} },
     champions: { ...base.champions, ...(parsed.champions || {}) },
   };
 }
@@ -1030,6 +1584,170 @@ function MailsSection({ mails, updateMails, saveNow, saveState }) {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Guide Mails — ready-written strategy mailers, grouped into sections.   */
+/* Only the user's EDITS are saved (state.guides.edits), so any mail they  */
+/* haven't touched always shows the latest built-in wording.               */
+/* ---------------------------------------------------------------------- */
+
+function resolveGuideText(text, settings) {
+  const sig = `[${(settings.allianceName || "").trim() || "Our Alliance"}] — ${(settings.teamName || "").trim() || "Leadership Team"}`;
+  return String(text)
+    .replace(/\{\{(\d{1,2}:\d{2})\}\}/g, (_, t) => shiftTime(t, settings.offsetHours))
+    .replace(/\{\{SIGNATURE\}\}/g, sig);
+}
+
+function GuideMailsSection({ guides, settings, teamName, updateGuides, saveNow, saveState }) {
+  const [sectionId, setSectionId] = useState(GUIDE_SECTIONS[0].id);
+  const [openId, setOpenId] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const bodyRef = useRef(null);
+
+  const edits = guides.edits || {};
+  const ctx = { ...settings, teamName };
+  const section = GUIDE_SECTIONS.find(s => s.id === sectionId) || GUIDE_SECTIONS[0];
+  const allMails = GUIDE_SECTIONS.flatMap(s => s.mails.map(m => ({ ...m, sectionId: s.id })));
+  const openDef = allMails.find(m => m.id === openId) || null;
+
+  const viewOf = (m) => {
+    const e = edits[m.id] || {};
+    return {
+      title: typeof e.title === "string" ? e.title : resolveGuideText(m.title, ctx),
+      body: typeof e.body === "string" ? e.body : resolveGuideText(m.body, ctx),
+      edited: typeof e.title === "string" || typeof e.body === "string",
+    };
+  };
+  const patchOpen = (p) =>
+    updateGuides(g => ({ ...g, edits: { ...g.edits, [openId]: { ...(g.edits[openId] || {}), ...p } } }));
+  const resetOpen = () => {
+    if (!window.confirm("Reset this mail back to the original wording? Your edits to it will be lost.")) return;
+    updateGuides(g => { const next = { ...g.edits }; delete next[openId]; return { ...g, edits: next }; });
+    setTimeout(saveNow, 0);
+  };
+  const handleCopy = async () => {
+    const r = await copyTextToClipboard(viewOf(openDef).body, bodyRef);
+    if (r === "copied") { setCopied(true); setCopyFailed(false); setTimeout(() => setCopied(false), 1500); }
+    else { setCopyFailed(true); setTimeout(() => setCopyFailed(false), 4000); }
+  };
+  const closeEditor = () => { setOpenId(null); setCopied(false); setCopyFailed(false); saveNow(); };
+
+  const btnBase = "flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide px-2.5 py-1.5 rounded border";
+  const btnGold = `${btnBase} border-[#8a7a4a] text-[#d4a017]`;
+
+  /* ---------------- editor ---------------- */
+  if (openDef) {
+    const v = viewOf(openDef);
+    const n = charCount(v.body);
+    const over = n > MAIL_CHAR_LIMIT;
+    const near = n > MAIL_CHAR_LIMIT * 0.9;
+    return (
+      <div className="max-w-2xl mx-auto p-3 sm:p-5">
+        <div className="rounded-lg overflow-hidden shadow-xl border border-[#8a7a4a]/50">
+          <div className="bg-gradient-to-b from-[#2b2820] to-[#171510] px-4 py-3 flex items-center justify-between gap-2 flex-wrap">
+            <button onClick={closeEditor} className={btnGold}><ArrowLeft size={12}/> Back</button>
+            <div className="flex gap-2 flex-wrap justify-end">
+              <button onClick={saveNow} className={btnGold}>
+                {saveState === "saving" ? <Loader2 size={12} className="animate-spin"/> : saveState === "saved" ? <Check size={12}/> : <Save size={12}/>}
+                {saveState === "saved" ? "Saved" : "Save"}
+              </button>
+              <button onClick={handleCopy} className={btnGold}>
+                {copied ? <Check size={12}/> : <Copy size={12}/>} {copied ? "Copied" : "Copy"}
+              </button>
+              {v.edited && (
+                <button onClick={resetOpen} className={`${btnBase} border-[#4a4438] text-[#c0392b]`}>Reset to original</button>
+              )}
+            </div>
+          </div>
+
+          {copyFailed && (
+            <div className="bg-[#2a1210] border-b border-[#c0392b]/40 px-4 py-2 text-[11px] text-[#e8a89a] flex items-center gap-1.5">
+              <AlertCircle size={12} className="shrink-0"/>
+              Couldn't auto-copy — I've selected the text below. Use your keyboard's Copy option.
+            </div>
+          )}
+
+          <div className="bg-gradient-to-b from-[#232019] to-[#14120d] px-4 py-4 space-y-3 text-[#d8d0bc]">
+            <p className="text-[10px] uppercase tracking-widest text-[#8a4a1e]">{openDef.when}{v.edited ? " · edited by you" : ""}</p>
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Title</label>
+              <input
+                value={v.title}
+                onChange={e => patchOpen({ title: e.target.value })} onBlur={saveNow}
+                className="w-full bg-white/8 border border-[#4a4438] rounded px-2.5 py-2 text-[14px] font-bold text-[#f2c94a] focus:outline-none focus:border-[#8a7a4a]"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-[#7a7568] block mb-1">Mail text</label>
+              <textarea
+                ref={bodyRef}
+                value={v.body}
+                onChange={e => patchOpen({ body: e.target.value })} onBlur={saveNow}
+                rows={18}
+                className="w-full bg-white/8 border border-[#4a4438] rounded px-2.5 py-2 text-[13px] leading-relaxed focus:outline-none focus:border-[#8a7a4a]"
+              />
+              <p className={`text-[11px] font-mono mt-1 ${over ? "text-[#e8574a] font-bold" : near ? "text-[#e3b923]" : "text-[#8f8975]"}`}>
+                {n} / {MAIL_CHAR_LIMIT} characters{over ? ` — ${n - MAIL_CHAR_LIMIT} over the in-game limit` : ""}
+              </p>
+            </div>
+            <p className="text-[11px] text-[#8f8975] leading-relaxed">
+              Point values and timings come from community guides and can change between seasons. Check them against the in-game event rules before you send.
+              Times use your Time Offset setting; the sign-off uses your alliance name.
+            </p>
+          </div>
+        </div>
+        <p className="text-center text-[10px] text-[#d8d0bc] mt-4">Everything you change is saved to your login automatically.</p>
+      </div>
+    );
+  }
+
+  /* ---------------- list ---------------- */
+  return (
+    <div className="max-w-2xl mx-auto p-3 sm:p-5 space-y-3">
+      <div className="flex gap-1.5 overflow-x-auto pb-1">
+        {GUIDE_SECTIONS.map(s => (
+          <button
+            key={s.id}
+            onClick={() => setSectionId(s.id)}
+            className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-bold tracking-wide border ${
+              section.id === s.id
+                ? "bg-[#2b2820] border-[#e3b923] text-[#f2c94a]"
+                : "border-[#8a7a4a]/40 text-[#7a7568] hover:text-[#d4a017]"
+            }`}
+          >
+            {s.emoji} {s.title}
+          </button>
+        ))}
+      </div>
+
+      <p className="text-[12px] text-[#a39b86] leading-relaxed">{section.blurb}</p>
+
+      <div className="space-y-2">
+        {section.mails.map(m => {
+          const v = viewOf(m);
+          const n = charCount(v.body);
+          return (
+            <button
+              key={m.id}
+              onClick={() => setOpenId(m.id)}
+              className="w-full text-left bg-[#17140f] border border-[#8a7a4a]/40 rounded-lg p-3 hover:border-[#e3b923]/60"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-bold text-[14px] text-[#f2c94a]">{v.title}</span>
+                <span className="shrink-0 text-[10px] font-mono text-[#7a7568]">{n} chars</span>
+              </div>
+              <div className="mt-0.5 text-[10px] uppercase tracking-widest text-[#8a4a1e]">
+                {m.when}{v.edited ? " · edited" : ""}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-center text-[10px] text-[#8f8975]">Tap a mail to read it, edit it, copy it, or save your own version.</p>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
 /* Main app                                                                */
 /* ---------------------------------------------------------------------- */
 
@@ -1040,7 +1758,7 @@ function App({ docId, username, initialDoc, onLogout }) {
   const [editMode, setEditMode] = useState(false);
   const [showGlobal, setShowGlobal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [view, setView] = useState("duel");   // "duel" | "mails"
+  const [view, setView] = useState("duel");   // "duel" | "guides" | "mails"
   const [copied, setCopied] = useState(false);
   const [saveState, setSaveState] = useState("idle");
   const saveTimer = useRef(null);
@@ -1112,6 +1830,9 @@ function App({ docId, username, initialDoc, onLogout }) {
   }, []);
   const updateMails = useCallback((fn) => {
     setState(s => ({ ...s, mails: fn(s.mails) }));
+  }, []);
+  const updateGuides = useCallback((fn) => {
+    setState(s => ({ ...s, guides: fn(s.guides || { edits: {} }) }));
   }, []);
   const setLabel = useCallback((key, val) => {
     setState(s => ({ ...s, labels: { ...s.labels, [key]: val } }));
@@ -1373,7 +2094,7 @@ function App({ docId, username, initialDoc, onLogout }) {
 
       {/* Section switch: the Alliance Duel generator vs. your own saved mails */}
       <div className="bg-[#0f0d09] border-b border-[#8a7a4a]/40 px-2 py-2 flex gap-1.5">
-        {[["duel", "⚔ Alliance Duel"], ["mails", "✉ Other Mails"]].map(([id, label]) => (
+        {[["duel", "⚔ Alliance Duel"], ["guides", "📖 Guide Mails"], ["mails", "✉ Other Mails"]].map(([id, label]) => (
           <button
             key={id}
             onClick={() => setView(id)}
@@ -1839,6 +2560,8 @@ function App({ docId, username, initialDoc, onLogout }) {
         </p>
       </div>
       </>
+      ) : view === "guides" ? (
+        <GuideMailsSection guides={state.guides} settings={state.settings} teamName={state.labels.teamName} updateGuides={updateGuides} saveNow={saveNow} saveState={saveState} />
       ) : (
         <MailsSection mails={state.mails} updateMails={updateMails} saveNow={saveNow} saveState={saveState} />
       )}
